@@ -16,12 +16,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The license identifier is now `GPL-3.0-only` (was `GPL-3.0-or-later`), because FSVR is offered under version 3.0 only. Source files carry a copyright line and an SPDX tag.
 - `README.md`, `NOTICE.md` and the plugin's own text now say plainly that lookup tables from Yamaha's EPROM are part of the source and of every build. Earlier text said that no Yamaha data was included, which was wrong.
 - The README no longer links to a third-party EPROM archive, and no longer describes releases that don't exist yet.
-- CI collects the third-party license texts (`scripts/third_party_licenses.py`) and ships them with the macOS bundles.
+- CI collects the third-party license texts (`scripts/third_party_licenses.py`) and ships them with every build.
 - Boxed `Fs1rState` inside `EngineCmd::SetState` (reducing command queue element size from ~2.9 KB to <= 64 bytes) and routed DAW FX-bypass automation directly on the audio thread without mutex locking.
 - Eliminated redundant scratch buffer copies in `Engine::process_block` and heap allocations in `decode_algorithm`.
 - Removed unused `rtrb` dependency from `eight-plugin`.
 - EPROM files, `.syx` files and bulk dumps are read and parsed off the audio thread. The engine gets a finished patch, or a second device with the EPROM already loaded, which cuts held notes once.
 - Knobs 1–4 (E1–E4 on HOME) now move EG attack, EG release, reverb send and pan in every Init patch. They had no destination before. At rest they leave the sound as it was.
+- CI builds a zip for macOS (Intel and Apple silicon), Windows and Linux on every push, checks that the plugins load, and publishes them as a release when `main` has notes for a new version in `docs/releases`.
 - CI uses a fixed Rust version, and the speed benchmark runs in a test binary of its own.
 
 ### Fixed

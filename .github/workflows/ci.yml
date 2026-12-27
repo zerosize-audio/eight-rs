@@ -1,94 +1,182 @@
+# Checks, tests and plugin builds for macOS (universal), Windows and Linux.
+#
+# On main, notes in docs/releases/<version>.md for the version in Cargo.toml turn that build
+# into a GitHub release, which also creates the v<version> tag. Without notes, or once the tag
+# exists, nothing is released. Versions with a suffix such as 1.2.0-beta.1 are pre-releases.
+#
+# No EPROM image is ever fetched here: the tests make one up.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
 
 env:
   CARGO_TERM_COLOR: always
+  # Pinned: a new Rust brings new lints, and warnings are errors. Bump on purpose.
+  RUST: 1.101.0
+  LINUX_DEPS: >-
+    libgl-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev
+    libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxkbcommon-x11-dev libwayland-dev
 
 jobs:
-  lint-and-test:
-    name: Build & Test (${{ matrix.os }})
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - run: scripts/audit_clean_repo.sh .
+      - run: rustup toolchain install "$RUST" --profile minimal -c rustfmt -c clippy && rustup default "$RUST"
+      - run: cargo fmt --all --check
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p eight-core -p eight-plugin -p xtask --all-targets --locked -- -D warnings
+
+  build:
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        include:
+          - { name: macos-universal, os: macos-latest, bundle: bundle-universal }
+          - { name: windows-x86_64, os: windows-latest, bundle: bundle }
+          # The older Ubuntu, so that the plugins load on more systems (glibc 2.35).
+          - { name: linux-x86_64, os: ubuntu-22.04, bundle: bundle }
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
-      - name: Checkout repository with submodules
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: recursive
 
-      - name: Install Linux audio/X11/OpenGL dev headers
+      - name: Linux packages
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            cmake \
-            libgl-dev \
-            libx11-xcb-dev \
-            libxcb1-dev \
-            libxcb-dri2-0-dev \
-            libxcb-icccm4-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxcursor-dev \
-            libxkbcommon-x11-dev \
-            libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      - if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
         with:
-          # Pinned: new lints in a new stable release would otherwise fail `-D warnings`.
-          toolchain: "1.101.0"
-          components: rustfmt, clippy
+          key: ${{ matrix.name }}
 
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --workspace --release --locked --no-fail-fast
 
-      - name: Clean-repo audit (no ROM/SysEx/PDFs)
-        run: ./scripts/audit_clean_repo.sh
+      # The Intel half of the universal build has its own SIMD code; Rosetta runs it here.
+      - name: Test (x86_64)
+        if: runner.os == 'macOS'
+        run: cargo test --workspace --release --locked --no-fail-fast --target x86_64-apple-darwin
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Bundle
+        run: cargo xtask ${{ matrix.bundle }} eight-plugin --release --locked
 
-      - name: Run strict pedantic clippy
-        run: cargo clippy -p eight-core -p eight-plugin -p xtask --all-targets -- -D warnings
-
-      - name: Run workspace test suite (release)
-        run: cargo test --workspace --release
-
-      - name: Bundle VST3 and CLAP
-        run: cargo xtask bundle eight-plugin --release
-
-      - name: Build macOS AUv2 component
+      # The Audio Unit is the CLAP in a wrapper, so the CLAP has to be finished first.
+      - name: Version, wrap, sign and verify
         if: runner.os == 'macOS'
         run: |
-          cmake -S packaging/auv2 -B target/auv2 -DCMAKE_BUILD_TYPE=Release
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          for bundle in target/bundled/eight-rs.{vst3,clap}; do
+            # The bundler writes 1.0.0 whatever the version is.
+            plutil -replace CFBundleShortVersionString -string "$version" "$bundle/Contents/Info.plist"
+            plutil -replace CFBundleVersion -string "$version" "$bundle/Contents/Info.plist"
+            codesign --force --sign - "$bundle"
+          done
+          cmake -S packaging/auv2 -B target/auv2 -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           cmake --build target/auv2 --parallel
+          cp -R target/auv2/eight-rs.component target/bundled/
+          for bundle in target/bundled/eight-rs.{vst3,clap,component}; do
+            codesign --verify --deep --strict "$bundle"
+            [[ "$(lipo -archs "$bundle/Contents/MacOS/eight-rs")" == "x86_64 arm64" ]]
+          done
 
-      - name: Collect license texts
-        if: runner.os == 'macOS'
-        run: python3 scripts/third_party_licenses.py target/licenses
+      - name: Load the plugins
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            for arch in arm64 x86_64; do
+              arch -$arch /usr/bin/python3 .github/load_bundles.py target/bundled
+            done
+          else
+            python3 .github/load_bundles.py target/bundled
+          fi
 
-      - name: Upload macOS plugin bundles
+      - name: Check the Audio Unit
         if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
+        timeout-minutes: 10
+        run: .github/check_au.sh
+
+      # The manager app (github.com/zerosize-audio/manager) finds a system by this file name.
+      - name: Pack
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          dir="eight-rs-$version-${{ matrix.name }}"
+          mkdir -p "dist/$dir"
+          cp -R target/bundled/eight-rs.* "dist/$dir/"
+          cp ".github/install/${{ matrix.name }}.txt" "dist/$dir/INSTALL.txt"
+          python3 scripts/third_party_licenses.py "dist/$dir"
+          cd dist
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z a "$dir.zip" "$dir" > /dev/null
+          else
+            zip -qry "$dir.zip" "$dir"
+          fi
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: eight-rs-macos
-          path: |
-            target/bundled/eight-rs.vst3
-            target/bundled/eight-rs.clap
-            target/auv2/eight-rs.component
-            target/licenses
+          name: eight-rs-${{ matrix.name }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: [check, build]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: plan
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [[ ! -f "docs/releases/$version.md" ]]; then
+            echo "No notes for $version in docs/releases: nothing to release"
+          elif [[ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]]; then
+            echo "v$version is already released"
+          else
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.plan.outputs.version
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - if: steps.plan.outputs.version
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          (cd dist && sha256sum -- *.zip | tee SHA256SUMS.txt)
+          pre=()
+          case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+          gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" "${pre[@]}" \
+            --title "eight-rs $VERSION" --notes-file "docs/releases/$VERSION.md"

@@ -12,6 +12,11 @@ fn main() {
         .join("../../vendor/FSVR")
         .canonicalize()
         .expect("vendor/FSVR submodule missing — run `git submodule update --init --recursive`");
+    // On Windows, canonicalize returns a `\\?\` path, which CMake doesn't take.
+    let fsvr_dir = match fsvr_dir.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) => PathBuf::from(plain),
+        None => fsvr_dir,
+    };
 
     println!("cargo:rerun-if-changed=cpp/fsvr_c_api.h");
     println!("cargo:rerun-if-changed=cpp/fsvr_c_api.cpp");
@@ -52,7 +57,11 @@ fn main() {
         .include(manifest_dir.join("cpp"))
         .include(fsvr_dir.join("src"))
         .opt_level(3);
-    if target_os != "windows" {
+    if target_os == "windows" {
+        bridge
+            .flag_if_supported("/EHsc")
+            .flag_if_supported("/utf-8");
+    } else {
         bridge.flag("-ffp-contract=off");
     }
     bridge.compile("fsvr_c_api");

@@ -66,7 +66,7 @@ Drag the bottom-right corner to resize the window, from 50% to 160%. Double-clic
 
 ## Good to know
 
-- macOS on Apple silicon is where this gets played and tested. CI builds macOS and Linux but not Windows, and neither Windows nor Linux has had much use, so bug reports are welcome.
+- macOS on Apple silicon is where this gets played and tested. CI builds and tests all three systems, but nobody has played the Windows, Linux and Intel Mac builds much, so bug reports are welcome.
 - Six held notes with the filter, reverb and variation on render at about 18 times real time on Apple silicon.
 - The engine runs at 48 kHz, as the hardware does, and is resampled to your project's rate.
 - The editor sends the engine the same MIDI and SysEx messages a hardware editor would. They stay inside the plugin: it can't control a real FS1R.
@@ -98,6 +98,8 @@ sudo apt install libgl-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-i
 ```
 
 If you pass a build on to someone else, run `python3 scripts/third_party_licenses.py` and include the `target/licenses` folder it writes.
+
+To release, set the version in `Cargo.toml` and push notes for it in `docs/releases/<version>.md` to `main`. GitHub then builds all three systems, tags the commit and publishes the release. A version with a suffix, such as `0.2.0-beta.1`, becomes a pre-release. Notes named `<version>.draft.md` release nothing.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks to run before a pull request, and [SECURITY.md](SECURITY.md) says how to report a vulnerability.
 
