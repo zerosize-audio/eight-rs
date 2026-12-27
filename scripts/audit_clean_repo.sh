@@ -33,9 +33,10 @@ if [[ -n "$STAGED" ]]; then
 fi
 
 # Also flag any tracked binary file > 5 MB outside expected 3D CAD assets (.glb) or fonts (.ttf/.otf)
+# The opening parenthesis in the case pattern is for the bash 3.2 on macOS.
 LARGE="$(git ls-files | while read -r f; do
   [[ -f "$f" ]] || continue
-  case "$f" in *.glb|*.ttf|*.otf|*.woff2) continue ;; esac
+  case "$f" in (*.glb|*.ttf|*.otf|*.woff2) continue ;; esac
   sz=$(wc -c < "$f")
   if [[ "$sz" -gt 5242880 ]]; then
     echo "$f ($sz bytes)"
