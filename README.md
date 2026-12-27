@@ -6,7 +6,7 @@ A Yamaha FS1R as a VST3 and CLAP plugin, and an Audio Unit on macOS. The FS1R is
 
 The sound comes from [FSVR](https://github.com/musicastudio/FSVR), an open-source rewrite of the FS1R's tone generator, filter and effects in C++. eight-rs puts it in a plugin with a full editor: every section of the synth has its own page, and nothing is behind a two-line display.
 
-It plays right away with eight Init patches of its own. If you have an FS1R, load a dump of its EPROM and the factory library appears too.
+It plays right away with eight Init patches of its own. Load a dump of the FS1R's EPROM and the factory library appears too.
 
 ## Install
 
@@ -22,11 +22,11 @@ There is no release yet, so for now you [build the plugins yourself](#building).
 
 You don't need an EPROM to play. It adds the factory library: 384 performances, 1,408 voices (256 native and 1,152 from the DX7) and 90 formant sequences.
 
-1. Dump the v1.20 EPROM of your own FS1R. The image is 2 MB. Yamaha doesn't offer it as a download, and this project can't give you one.
+1. Get a v1.20 EPROM image, which is 2 MB. You can dump the one in your own FS1R, or try finding it on websites like [dbwbp.com](https://dbwbp.com/) and others. Yamaha doesn't offer it as a download, and this project can't give you one. Those sites have nothing to do with this project, and the image is Yamaha's copyright, so check what the law where you live allows.
 2. In the plugin, open **SETUP** and click **CHOOSE EPROM / .ZIP**.
 3. Pick the `.bin` or `.rom` file, or a `.zip` with it inside. The choice is remembered for new plugin instances too.
 
-Please don't share the image or put it in an issue.
+Please don't put the image in an issue here.
 
 ## Patches
 

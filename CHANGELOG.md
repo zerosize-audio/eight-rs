@@ -15,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - The license identifier is now `GPL-3.0-only` (was `GPL-3.0-or-later`), because FSVR is offered under version 3.0 only. Source files carry a copyright line and an SPDX tag.
 - `README.md`, `NOTICE.md` and the plugin's own text now say plainly that lookup tables from Yamaha's EPROM are part of the source and of every build. Earlier text said that no Yamaha data was included, which was wrong.
-- The README no longer links to a third-party EPROM archive, and no longer describes releases that don't exist yet.
+- The README no longer describes releases that don't exist yet.
 - CI collects the third-party license texts (`scripts/third_party_licenses.py`) and ships them with every build.
 - Boxed `Fs1rState` inside `EngineCmd::SetState` (reducing command queue element size from ~2.9 KB to <= 64 bytes) and routed DAW FX-bypass automation directly on the audio thread without mutex locking.
 - Eliminated redundant scratch buffer copies in `Engine::process_block` and heap allocations in `decode_algorithm`.
