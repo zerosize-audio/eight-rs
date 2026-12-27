@@ -35,6 +35,13 @@ fn main() {
 
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // The cmake crate replaces these on MSVC and leaves out the optimization, which makes the
+        // engine slower than real time.
+        for var in ["CMAKE_C_FLAGS_RELEASE", "CMAKE_CXX_FLAGS_RELEASE"] {
+            cfg.define(var, "/O2 /Ob2 /DNDEBUG");
+        }
+    }
     if target_os == "macos" {
         let osx_arch = match target_arch.as_str() {
             "aarch64" => "arm64",
