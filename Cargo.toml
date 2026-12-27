@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/eight-core",
+    "crates/eight-plugin",
+    "xtask",
+]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+authors = ["Zerosize Audio <hello@zerosize.audio>"]
+repository = "https://github.com/zerosize-audio/eight-rs"
+homepage = "https://github.com/zerosize-audio/eight-rs"
+readme = "README.md"
+keywords = ["audio", "synthesizer", "vst3", "clap", "fs1r"]
+categories = ["multimedia::audio"]
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Audio DSP, byte-packed SysEx, and fixed-grid UI coordinates intentionally use bounded numeric casts.
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+too_many_lines = "allow"
+struct_excessive_bools = "allow"
+missing_panics_doc = "allow"
+missing_errors_doc = "allow"
+module_name_repetitions = "allow"
+float_cmp = "allow"
+
+[workspace.dependencies]
+zerosize-ui = { git = "https://github.com/zerosize-audio/ui.git", branch = "main" }
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", branch = "master" }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git", branch = "master" }
+
+# Vendored egui-baseview (honours egui zoom_factor, PointerHold outward-drag fix,
+# restated_pointer zoom-restatement fix, texture-delta always painted) and
+# nih_plug / nih_plug_egui (public set_requested_size, HiDPI-correct resize, keyboard bridge).
+[patch."https://github.com/BillyDM/egui-baseview.git"]
+egui-baseview = { path = "vendor/egui-baseview" }
+
+[patch."https://github.com/robbert-vdh/nih-plug.git"]
+nih_plug = { path = "vendor/nih_plug" }
+nih_plug_egui = { path = "vendor/nih_plug_egui" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+# On modern macOS, stripping plugin dylibs can produce a mis-aligned LINKEDIT string pool
+# rejected by dyld. Release builds emit no debuginfo by default.
+strip = "none"

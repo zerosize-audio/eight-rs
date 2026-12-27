@@ -1,0 +1,151 @@
+# Yamaha FS1R — Parametric 1U 19" Rackmount Synthesizer CAD (Sculta-Pipe, millimeters, Z-up)
+# Official Yamaha FS1R dimensions: 480.0 mm (W) x 235.0 mm (D) x 44.0 mm (H, 1U rack).
+# Reference: user-supplied real Yamaha FS1R front panel photo + Yamaha FS1R Owner's Manual.
+
+units("mm")
+
+# ---- Master Dimensions (mm) ----
+W_FACE  = 480.0
+W_BODY  = 432.0
+H_FACE  = 44.0
+H_BODY  = 42.0
+T_FACE  = 3.6
+D_BODY  = 231.4
+Z_FOOT  = 2.0
+Z_MID   = Z_FOOT + H_FACE / 2.0
+Y_FRONT = -(D_BODY + T_FACE) / 2.0
+Y_BACK  = Y_FRONT + T_FACE + D_BODY
+
+def to_front(m) = m | rot(90, 0, 0) | move(0, Y_FRONT, Z_MID)
+
+# ---- 1. Front Faceplate (1U Anodized Steel-Blue Aluminum with Cutouts & Rack Slots) ----
+_lcd_cut    = box(104.0, 24.0, 10.0, at=(-94.0, 0.0, -1.8))
+_phones_cut = cyl(4.8, 10.0, segs=24, at=(-194.0, -1.5, -1.8))
+_pwr_cut    = box(14.5, 19.0, 10.0, at=(200.0, 0.0, -1.8))
+_rack_slots = [
+    box(9.5, 6.2, 10.0, at=(-231.5,  13.5, -1.8)),
+    box(9.5, 6.2, 10.0, at=(-231.5, -13.5, -1.8)),
+    box(9.5, 6.2, 10.0, at=( 231.5,  13.5, -1.8)),
+    box(9.5, 6.2, 10.0, at=( 231.5, -13.5, -1.8)),
+]
+
+_fp_slab = box(W_FACE, H_FACE, T_FACE, at=(0, 0, -T_FACE / 2.0))
+    | bevel("vertical", 1.2, segs=3)
+    | bevel("top_rim", 0.4, segs=2)
+    | cut(_lcd_cut)
+    | cut(_phones_cut)
+    | cut(_pwr_cut)
+    | cut(_rack_slots)
+
+front_faceplate = to_front(_fp_slab)
+    | mat("fs1r_blue_panel", color=(0.42, 0.53, 0.64), metallic=0.72, roughness=0.34)
+    | flat()
+
+# ---- 2. Recessed Steel Chassis Body + Rear I/O Cutouts + Top Vent Louvers ----
+_body_raw = box(W_BODY, D_BODY, H_BODY, at=(0, Y_FRONT + T_FACE + D_BODY / 2.0, Z_FOOT + H_BODY / 2.0))
+    | bevel("top_rim", 0.6, segs=2)
+
+_ac_cut   = box(28.0, 10.0, 19.0, at=(172.0, Y_BACK - 1.5, Z_FOOT + 21.0))
+_midi_xs  = [42.0, 66.0, 90.0]
+_midi_cut = [cyl(8.2, 10.0, segs=28, axis=y, at=(mx, Y_BACK - 1.5, Z_FOOT + 21.0)) for mx in _midi_xs]
+_out_xs   = [-152.0, -130.0, -96.0, -74.0]
+_out_cut  = [cyl(5.6, 10.0, segs=24, axis=y, at=(ox, Y_BACK - 1.5, Z_FOOT + 21.0)) for ox in _out_xs]
+_vents    = [box(3.5, 42.0, 6.0, at=(-170.0 + i * 9.0, Y_FRONT + 76.0, Z_FOOT + H_BODY - 0.5)) for i in range(12)]
+
+chassis_body = _body_raw
+    | cut(_ac_cut)
+    | cut(_midi_cut)
+    | cut(_out_cut)
+    | cut(_vents)
+    | mat("chassis_steel", color=(0.14, 0.16, 0.19), metallic=0.50, roughness=0.52)
+    | flat()
+
+# ---- 3. Recessed Backlit Green LCD Bezel & Screen ----
+_lcd_frame = box(109.0, 28.5, 1.8, at=(-94.0, 0.0, 0.2))
+    | bevel("top_rim", 0.4, segs=2)
+    | cut(box(101.0, 21.0, 6.0, at=(-94.0, 0.0, 0.2)))
+
+lcd_bezel = to_front(_lcd_frame)
+    | mat("lcd_bezel", color=(0.08, 0.09, 0.11), metallic=0.15, roughness=0.35)
+    | flat()
+
+lcd_glass = to_front(box(102.0, 22.0, 1.2, at=(-94.0, 0.0, -1.0)))
+    | mat("fs1r_green_lcd", color=(0.18, 0.78, 0.34), metallic=0.0, roughness=0.18, emissive=(0.12, 0.58, 0.22), emissive_strength=1.2)
+    | flat()
+
+# ---- 4. Front Knobs (VOLUME + 4 Iconic Realtime Performance Knobs KN1-KN4) ----
+def perf_knob(u, v, r, h) = to_front(
+    cyl(r + 1.8, 2.2, segs=28, at=(u, v, 0.8))
+    | add(cyl(r, h, segs=28, at=(u, v, h / 2.0 + 0.6)) | bevel("top_rim", 0.9, segs=2))
+)
+
+_knob_xs = [86.0, 114.0, 142.0, 170.0]
+knobs = union(
+    [perf_knob(-172.0, -1.5, 6.6, 12.5)] +
+    [perf_knob(kx, -1.5, 8.2, 13.5) for kx in _knob_xs]
+) | mat("knobs_dark", color=(0.10, 0.11, 0.13), metallic=0.22, roughness=0.40) | flat()
+
+# ---- 5. Front Panel Pushbuttons (3x3 Navigation Matrix + Bank Select + Power Switch) ----
+_btn_grid = [
+    (4.0 + (i % 3) * 13.5, 10.0 - floor(i / 3) * 10.0)
+    for i in range(9)
+]
+_nav_btns = [
+    to_front(cyl(3.2, 4.2, segs=20, at=(bx, by, 1.8)) | bevel("top_rim", 0.5, segs=2))
+    for (bx, by) in _btn_grid
+]
+_bank_btn = to_front(box(5.5, 4.2, 3.6, at=(62.0, -10.5, 1.4)) | bevel("top_rim", 0.4, segs=2))
+_pwr_btn  = to_front(box(12.2, 16.4, 7.5, at=(200.0, 0.0, 2.5)) | bevel("top_rim", 0.7, segs=2))
+
+buttons = union(_nav_btns + [_bank_btn, _pwr_btn])
+    | mat("buttons_dark", color=(0.12, 0.13, 0.15), metallic=0.12, roughness=0.45)
+    | flat()
+
+# ---- 6. Status LEDs + Iconic Orange Assign LED + Front Phones Ring + Panel Screws ----
+_status_leds = [
+    to_front(cyl(1.8, 2.2, segs=16, at=(-22.0 + (i % 2) * 9.5, 10.0 - floor(i / 2) * 10.0, 0.8)))
+    for i in range(6)
+]
+_orange_led = to_front(cyl(2.4, 2.4, segs=18, at=(62.0, 8.5, 0.9)))
+_phones_ring = to_front(
+    cyl(6.2, 2.2, segs=24, at=(-194.0, -1.5, 0.8))
+    | cut(cyl(3.8, 6.0, segs=20, at=(-194.0, -1.5, 0.8)))
+)
+_screw_coords = [(-212.0, 15.0), (-212.0, -15.0), (218.0, 15.0), (218.0, -15.0), (47.0, 15.0), (47.0, -15.0)]
+_screws = [to_front(cyl(2.2, 1.6, segs=16, at=(sx, sy, 0.5))) for (sx, sy) in _screw_coords]
+
+leds_and_trim = union(_status_leds + [_orange_led])
+    | mat("led_amber", color=(1.0, 0.57, 0.22), metallic=0.0, roughness=0.25, emissive=(1.0, 0.52, 0.16), emissive_strength=1.5)
+    | flat()
+
+front_hardware = union([_phones_ring] + _screws)
+    | mat("brushed_nickel", color=(0.76, 0.78, 0.80), metallic=0.90, roughness=0.26)
+    | flat()
+
+# ---- 7. Rear Panel DIN MIDI, 1/4" Audio Outputs & IEC AC Power Inlet ----
+_iec_housing = box(26.5, 6.0, 17.8, at=(172.0, Y_BACK - 1.0, Z_FOOT + 21.0))
+    | cut(box(21.5, 8.0, 13.0, at=(172.0, Y_BACK + 1.0, Z_FOOT + 21.0)))
+_iec_pins = [
+    box(1.8, 7.0, 4.0, at=(166.0, Y_BACK - 0.5, Z_FOOT + 19.5)),
+    box(1.8, 7.0, 4.0, at=(178.0, Y_BACK - 0.5, Z_FOOT + 19.5)),
+    box(1.8, 7.0, 4.0, at=(172.0, Y_BACK - 0.5, Z_FOOT + 23.8)),
+]
+rear_iec = union([_iec_housing] + _iec_pins)
+    | mat("iec_plastic", color=(0.10, 0.10, 0.11), metallic=0.1, roughness=0.6)
+    | flat()
+
+rear_jacks = union(
+    [cyl(7.8, 3.6, segs=24, axis=y, at=(mx, Y_BACK + 0.5, Z_FOOT + 21.0)) | cut(cyl(5.8, 6.0, segs=20, axis=y, at=(mx, Y_BACK + 1.5, Z_FOOT + 21.0))) for mx in _midi_xs] +
+    [cyl(5.4, 4.8, segs=20, axis=y, at=(ox, Y_BACK + 1.2, Z_FOOT + 21.0)) | cut(cyl(3.2, 8.0, segs=18, axis=y, at=(ox, Y_BACK + 2.0, Z_FOOT + 21.0))) for ox in _out_xs]
+) | mat("rear_nickel", color=(0.74, 0.76, 0.78), metallic=0.92, roughness=0.24) | flat()
+
+# ---- 8. Low-Profile Rubber Feet ----
+_foot_coords = [
+    (-W_BODY / 2.0 + 30.0, Y_FRONT + 32.0),
+    ( W_BODY / 2.0 - 30.0, Y_FRONT + 32.0),
+    (-W_BODY / 2.0 + 30.0, Y_BACK  - 32.0),
+    ( W_BODY / 2.0 - 30.0, Y_BACK  - 32.0),
+]
+feet = union([
+    cyl(10.0, Z_FOOT, segs=20, at=(fx, fy, Z_FOOT / 2.0)) for (fx, fy) in _foot_coords
+]) | mat("rubber_feet", color=(0.07, 0.07, 0.08), metallic=0.0, roughness=0.85) | flat()

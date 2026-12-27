@@ -1,0 +1,18 @@
+[package]
+name = "eight-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+description = "Safe Rust FFI bridge and Yamaha FS1R SysEx model built on top of FSVR (GPLv3)"
+
+[lints]
+workspace = true
+
+[build-dependencies]
+cc = "1.2"
+cmake = "0.1"

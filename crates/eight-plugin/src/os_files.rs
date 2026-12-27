@@ -1,0 +1,186 @@
+//! Bring-Your-Own FS1R v1.20 EPROM, `.syx` patch/bank loader, and user settings persistence.
+//!
+//! Zero copyrighted Yamaha EPROM or preset bank bytes are bundled in `eight-rs`.
+//! Users may optionally load their own 2 MB FS1R v1.20 EPROM image (`.bin` / `.rom` / `.zip`
+//! auto-extracted into Application Support) or any `.syx` FS1R/DX7 bank at runtime.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+use serde::{Deserialize, Serialize};
+
+pub const FS1R_EPROM_SIZE: usize = 2 * 1024 * 1024; // 2 MB v1.20 EPROM image
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserSettings {
+    #[serde(default)]
+    pub eprom_path: Option<PathBuf>,
+    #[serde(default = "default_bg3d")]
+    pub bg3d_enabled: bool,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: f32,
+    #[serde(default = "default_polyphony")]
+    pub polyphony: i32,
+    #[serde(default = "default_true")]
+    pub filter_poly32: bool,
+    #[serde(default)]
+    pub speed_tier: i32,
+    #[serde(default = "default_true")]
+    pub bend14: bool,
+    #[serde(default = "default_true")]
+    pub cutoff_glide: bool,
+}
+
+fn default_bg3d() -> bool {
+    true
+}
+fn default_ui_scale() -> f32 {
+    0.625
+}
+fn default_polyphony() -> i32 {
+    64
+}
+fn default_true() -> bool {
+    true
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            eprom_path: None,
+            bg3d_enabled: true,
+            ui_scale: 0.625,
+            polyphony: 64,
+            filter_poly32: true,
+            speed_tier: 0,
+            bend14: true,
+            cutoff_glide: true,
+        }
+    }
+}
+
+#[must_use]
+pub fn data_dir() -> PathBuf {
+    let base = dirs::data_dir()
+        .or_else(dirs::config_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("eight-rs")
+}
+
+#[must_use]
+pub fn settings_path() -> PathBuf {
+    data_dir().join("settings.json")
+}
+
+#[must_use]
+pub fn load_settings() -> UserSettings {
+    let path = settings_path();
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_settings(settings: &UserSettings) {
+    let dir = data_dir();
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(json) = serde_json::to_string_pretty(settings) {
+        let _ = fs::write(settings_path(), json);
+    }
+}
+
+/// Resolve an incoming EPROM file path; if `.zip`, extract the first 2 MB `.bin`/`.rom` entry
+/// into `data_dir()/rom/` and return its extracted path.
+pub fn resolve_eprom_path(input: &Path) -> Result<PathBuf, String> {
+    if !input.exists() {
+        return Err(format!("File not found: {}", input.display()));
+    }
+    let ext = input
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    if ext == "zip" {
+        let file = fs::File::open(input).map_err(|e| format!("Failed to open zip: {e}"))?;
+        let mut archive =
+            zip::ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {e}"))?;
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("Zip read error: {e}"))?;
+            if entry.is_dir() {
+                continue;
+            }
+            if entry.size() as usize == FS1R_EPROM_SIZE {
+                let mut bytes = Vec::with_capacity(FS1R_EPROM_SIZE);
+                entry
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| format!("Zip extract error: {e}"))?;
+                let rom_dir = data_dir().join("rom");
+                fs::create_dir_all(&rom_dir).map_err(|e| format!("Cannot create rom dir: {e}"))?;
+                let out_path = rom_dir.join("fs1r_eprom.bin");
+                fs::write(&out_path, &bytes)
+                    .map_err(|e| format!("Cannot write extracted EPROM: {e}"))?;
+                return Ok(out_path);
+            }
+        }
+        return Err("No 2 MB (2,097,152 byte) FS1R v1.20 EPROM found inside .zip archive".into());
+    }
+
+    let meta = fs::metadata(input).map_err(|e| format!("Cannot read metadata: {e}"))?;
+    if meta.len() as usize != FS1R_EPROM_SIZE {
+        return Err(format!(
+            "Expected 2,097,152-byte FS1R v1.20 EPROM, got {} bytes",
+            meta.len()
+        ));
+    }
+    Ok(input.to_path_buf())
+}
+
+fn run_dialog_async(f: impl FnOnce() + Send + 'static) {
+    #[cfg(target_os = "macos")]
+    {
+        dispatch2::DispatchQueue::main().exec_async(f);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::thread::spawn(f);
+    }
+}
+
+/// Pick a file asynchronously without ever blocking or re-entering `baseview` on macOS.
+pub fn pick_file_async(
+    title: &'static str,
+    exts: &'static [&'static str],
+    tx: mpsc::Sender<PathBuf>,
+) {
+    run_dialog_async(move || {
+        let dialog = rfd::FileDialog::new()
+            .set_title(title)
+            .add_filter(title, exts);
+        if let Some(path) = dialog.pick_file() {
+            let _ = tx.send(path);
+        }
+    });
+}
+
+/// Save a file asynchronously without blocking the DAW UI thread.
+pub fn save_file_async(
+    title: &'static str,
+    default_name: String,
+    exts: &'static [&'static str],
+    tx: mpsc::Sender<PathBuf>,
+) {
+    run_dialog_async(move || {
+        let dialog = rfd::FileDialog::new()
+            .set_title(title)
+            .set_file_name(&default_name)
+            .add_filter(title, exts);
+        if let Some(path) = dialog.save_file() {
+            let _ = tx.send(path);
+        }
+    });
+}

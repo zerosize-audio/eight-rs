@@ -1,0 +1,3 @@
+[submodule "vendor/FSVR"]
+	path = vendor/FSVR
+	url = https://github.com/musicastudio/FSVR.git

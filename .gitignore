@@ -1,0 +1,34 @@
+# Build outputs
+/target/
+**/target/
+/build/
+/screenshots/
+*.log
+
+# Quarantined user firmware / ROMs / SysEx banks (NEVER commit copyrighted vendor data)
+/private-os/
+*.bin
+*.BIN
+*.rom
+*.ROM
+*.syx
+*.SYX
+*.sys
+*.SYS
+*.mid
+*.MID
+*.pdf
+*.PDF
+*.eprom
+*.EPROM
+
+# Environment & local secrets
+.env
+.env.*
+
+# OS / editor noise
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/

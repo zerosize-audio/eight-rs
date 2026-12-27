@@ -1,0 +1,160 @@
+//! DAW parameters, persisted patch state, and authentic Yamaha FS1R panel `zerosize_ui::Skin`.
+
+use std::sync::{Arc, Mutex};
+
+use eight_core::Fs1rState;
+use nih_plug::prelude::*;
+use nih_plug_egui::EguiState;
+use zerosize_ui::Skin;
+
+use crate::os_files;
+use crate::scale;
+
+/// Authentic Yamaha FS1R front-panel metallic slate-blue palette sampled from the real FS1R hardware:
+/// - `ground`: `#38506B` (FS1R anodized slate-blue panel hue, deepened for WCAG AAA contrast)
+/// - `ink`:    `#F5F9FF` (crisp silkscreen ice-white, `7.85:1` contrast)
+/// - `accent`: `#FF9238` (iconic FS1R glowing orange front-panel LED, `3.73:1` contrast)
+#[must_use]
+pub fn fs1r_skin() -> Skin {
+    Skin::from_hex(0x0038_506B, 0x00F5_F9FF, 0x00FF_9238)
+}
+
+pub const EDITOR_SIZE: (u32, u32) = scale::DESIGN_SIZE;
+
+#[derive(Params)]
+pub struct EightParams {
+    #[persist = "editor-state"]
+    pub editor_state: Arc<EguiState>,
+
+    /// Full FS1R `SysEx` bulk-dump hex string persisted inside DAW projects.
+    #[persist = "patch-sysex"]
+    pub persisted_sysex: Arc<Mutex<String>>,
+
+    /// E1: Hardware Knob 1 (CC 16)
+    #[id = "knob1"]
+    pub knob1: IntParam,
+    /// E2: Hardware Knob 2 (CC 17)
+    #[id = "knob2"]
+    pub knob2: IntParam,
+    /// E3: Hardware Knob 3 (CC 18)
+    #[id = "knob3"]
+    pub knob3: IntParam,
+    /// E4: Hardware Knob 4 (CC 19)
+    #[id = "knob4"]
+    pub knob4: IntParam,
+    /// E5: Part 1 Filter Cutoff Offset (CC 74)
+    #[id = "cutoff"]
+    pub cutoff: IntParam,
+    /// E6: Part 1 Filter Resonance Offset (CC 71)
+    #[id = "reso"]
+    pub reso: IntParam,
+    /// E7: Part 1 Formant Control (CC 14)
+    #[id = "formant"]
+    pub formant: IntParam,
+    /// E8: Part 1 FM Control (CC 15)
+    #[id = "fm_depth"]
+    pub fm_depth: IntParam,
+
+    /// Master FX Rack bypass switch
+    #[id = "fx_bypass"]
+    pub fx_bypass: BoolParam,
+}
+
+impl Default for EightParams {
+    fn default() -> Self {
+        let settings = os_files::load_settings();
+        let initial_size = scale::size_for(settings.ui_scale);
+        let init_hex = hex_encode(&Fs1rState::init_template(0).to_sysex_stream());
+        Self {
+            editor_state: EguiState::from_size(initial_size.0, initial_size.1),
+            persisted_sysex: Arc::new(Mutex::new(init_hex)),
+            knob1: IntParam::new("Knob 1", 64, IntRange::Linear { min: 0, max: 127 }),
+            knob2: IntParam::new("Knob 2", 64, IntRange::Linear { min: 0, max: 127 }),
+            knob3: IntParam::new("Knob 3", 64, IntRange::Linear { min: 0, max: 127 }),
+            knob4: IntParam::new("Knob 4", 64, IntRange::Linear { min: 0, max: 127 }),
+            cutoff: IntParam::new("Cutoff", 64, IntRange::Linear { min: 0, max: 127 }),
+            reso: IntParam::new("Resonance", 64, IntRange::Linear { min: 0, max: 127 }),
+            formant: IntParam::new("Formant", 64, IntRange::Linear { min: 0, max: 127 }),
+            fm_depth: IntParam::new("FM Depth", 64, IntRange::Linear { min: 0, max: 127 }),
+            fx_bypass: BoolParam::new("FX Bypass", false),
+        }
+    }
+}
+
+impl EightParams {
+    pub fn store_patch(&self, state: &Fs1rState) {
+        if let Ok(mut g) = self.persisted_sysex.lock() {
+            *g = hex_encode(&state.to_sysex_stream());
+        }
+    }
+
+    #[must_use]
+    pub fn load_patch(&self) -> Option<Fs1rState> {
+        let hex = self.persisted_sysex.lock().ok()?.clone();
+        let bytes = hex_decode(&hex)?;
+        Fs1rState::from_sysex_stream(&bytes)
+    }
+}
+
+#[must_use]
+pub fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    out
+}
+
+#[must_use]
+pub fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    let b = s.as_bytes();
+    if !b.len().is_multiple_of(2) {
+        return None;
+    }
+    let val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let (pairs, _) = b.as_chunks::<2>();
+    let mut out = Vec::with_capacity(pairs.len());
+    for &[hi, lo] in pairs {
+        out.push((val(hi)? << 4) | val(lo)?);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fs1r_skin_passes_zerosize_wcag_contrast_gates() {
+        let skin = fs1r_skin();
+        assert!(
+            Skin::contrast(skin.ground, skin.ink) >= 7.0,
+            "ground<->ink contrast = {}",
+            Skin::contrast(skin.ground, skin.ink)
+        );
+        assert!(
+            Skin::contrast(skin.ground, skin.ink_3()) >= 4.5,
+            "ground<->ink_3 contrast = {}",
+            Skin::contrast(skin.ground, skin.ink_3())
+        );
+        assert!(
+            Skin::contrast(skin.ground, skin.line_hi()) >= 3.0,
+            "ground<->line_hi contrast = {}",
+            Skin::contrast(skin.ground, skin.line_hi())
+        );
+        assert!(
+            Skin::contrast(skin.ground, skin.accent) >= 3.0,
+            "ground<->accent contrast = {}",
+            Skin::contrast(skin.ground, skin.accent)
+        );
+    }
+}

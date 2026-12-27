@@ -1,0 +1,35 @@
+[package]
+name = "eight-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+description = "eight-rs: Yamaha FS1R VST3/CLAP/AU synthesizer plugin built on FSVR and zerosize-ui (GPLv3)"
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+eight-core = { path = "../eight-core" }
+nih_plug = { workspace = true, features = ["assert_process_allocs"] }
+nih_plug_egui = { workspace = true }
+zerosize-ui = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+gltf = "1.4"
+dirs = "6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = "0.3"
+
+[dev-dependencies]
+png = "0.17"

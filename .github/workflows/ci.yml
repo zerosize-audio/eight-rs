@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint-and-test:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux audio/X11/OpenGL dev headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            libgl-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxcb-dri2-0-dev \
+            libxcb-icccm4-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxcursor-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clean-repo audit (no ROM/SysEx/PDFs)
+        run: ./scripts/audit_clean_repo.sh
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run strict pedantic clippy
+        run: cargo clippy -p eight-core -p eight-plugin -p xtask --all-targets -- -D warnings
+
+      - name: Run workspace test suite (release)
+        run: cargo test --workspace --release
+
+      - name: Bundle VST3 and CLAP
+        run: cargo xtask bundle eight-plugin --release
+
+      - name: Build macOS AUv2 component
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S packaging/auv2 -B target/auv2 -DCMAKE_BUILD_TYPE=Release
+          cmake --build target/auv2 --parallel
+
+      - name: Upload macOS plugin bundles
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eight-rs-macos
+          path: |
+            target/bundled/eight-rs.vst3
+            target/bundled/eight-rs.clap
+            target/auv2/eight-rs.component
