@@ -1,6 +1,10 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Bring-Your-Own FS1R v1.20 EPROM, `.syx` patch/bank loader, and user settings persistence.
 //!
-//! Zero copyrighted Yamaha EPROM or preset bank bytes are bundled in `eight-rs`.
+//! No EPROM image or preset bank ships with `eight-rs`. Lookup tables from Yamaha's EPROM are
+//! compiled in through FSVR; see `NOTICE.md`.
 //! Users may optionally load their own 2 MB FS1R v1.20 EPROM image (`.bin` / `.rom` / `.zip`
 //! auto-extracted into Application Support) or any `.syx` FS1R/DX7 bank at runtime.
 

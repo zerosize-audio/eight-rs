@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Raw C ABI declarations for the thin C++ bridge (`cpp/fsvr_c_api.cpp`) wrapping
 //! `fsvr::Device`. Prefer the safe [`crate::FsvrDevice`] wrapper over calling these directly.
 

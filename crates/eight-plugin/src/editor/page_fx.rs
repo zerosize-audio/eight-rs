@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `FX` tab: Reverb (17 types), Variation (29 types), Insertion (41 types), live FSVR
 //! 3-Band Master EQ response plot (`Device::effect_filter`), and Master EQ controls.
 

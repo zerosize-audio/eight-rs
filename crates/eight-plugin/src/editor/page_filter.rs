@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `FILTER` tab: Voice Filter (live magnitude `DotGraph`, 6 types, Filter EG) + Dual LFOs
 //! (`LFO 1` & `LFO 2`) + Pitch EG.
 

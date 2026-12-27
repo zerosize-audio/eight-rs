@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Live audio-reactive `ANALYZER` tab (Spectrum + L/R Level Meters + Triggered Oscilloscope +
 //! Stereo Correlation), built directly on **`zerosize-ui`** (`https://github.com/zerosize-audio/ui`)
 //! so it automatically adapts to `Skin::STUDIO`, `Skin::BLUEPRINT`, `Skin::SILVER`, or any custom

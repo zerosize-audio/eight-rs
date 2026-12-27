@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Mandatory `HOME` page: Patch hero, scoped randomizer + undo, interactive FS1R signal flow,
 //! and 8 DAW-automatable Master Performance Encoders (`E1–E8`).
 

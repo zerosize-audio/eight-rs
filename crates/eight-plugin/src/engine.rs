@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Real-time audio engine wrapper around `eight_core::FsvrDevice`, lock-free `AnalyzerRing`,
 //! MIDI/SysEx command bridge, and live telemetry/meter snapshots for the `zerosize-ui` editor.
 

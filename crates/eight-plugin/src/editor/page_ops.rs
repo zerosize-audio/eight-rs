@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `OPS` tab: 8 Voiced FM Operators, interactive 88-Algorithm routing diagram, live FSVR
 //! operator waveform plot, live per-operator level meters, Amp EG, Freq EG & Key Scaling.
 

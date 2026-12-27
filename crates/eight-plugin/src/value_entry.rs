@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Domain extensions on top of `zerosize_ui::entry` (from `https://github.com/zerosize-audio/ui`).
 //!
 //! - `zerosize_ui::Knob` already includes typed value entry and `Alt-click` reset out of the box.

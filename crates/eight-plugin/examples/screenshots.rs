@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Headless OpenGL 3.2 Core Retina screenshot renderer for **eight-rs**.
 //!
 //! Renders every live page (`home`, `programs`, `parts`, `ops`, `formant`, `filter`, `fx`,

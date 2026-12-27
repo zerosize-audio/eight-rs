@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Audit the repository to guarantee zero copyrighted firmware, ROM, SysEx,
-# EPROM, or vendor PDF files are tracked or staged in Git.
+# Check that no firmware, ROM, SysEx, EPROM or vendor PDF files are tracked or
+# staged in this repository.
+#
+# This looks at file names only. It does not look inside submodules (vendor/FSVR
+# has Yamaha's factory presets) or at tables in source code; see NOTICE.md.
 
 REPO="${1:-.}"
 cd "$REPO"
@@ -49,4 +52,4 @@ if [[ "$FAIL" -ne 0 ]]; then
   exit 1
 fi
 
-echo "OK: Repository is clean (zero tracked/staged firmware, ROM, SysEx, or PDF files)."
+echo "OK: no firmware, ROM, SysEx or PDF files are tracked or staged here (submodules not checked, see NOTICE.md)."

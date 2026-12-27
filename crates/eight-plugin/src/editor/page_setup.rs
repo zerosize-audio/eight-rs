@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Mandatory `SETUP` tab: BYO FS1R v1.20 EPROM loader (with `.zip` auto-extraction),
 //! `.syx` import/export, FSVR engine quality/polyphony options, live telemetry, 3D backdrop toggle,
 //! UI zoom scale, and FSVR GPLv3 attribution disclosure.
@@ -36,7 +39,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
             rule(ui);
             body(
                 ui,
-                "eight-rs starts immediately with clean algorithmic Init patches. Load your own 2 MB Yamaha FS1R v1.20 EPROM image (.bin / .rom / .zip auto-extracted) to unlock all 384 factory Performances, 1,408 Voices, and 90 Formant Sequences.",
+                "eight-rs starts immediately with clean algorithmic Init patches. Load a 2 MB v1.20 EPROM image dumped from your own FS1R (.bin / .rom / .zip) to unlock all 384 factory Performances, 1,408 Voices, and 90 Formant Sequences.",
             );
 
             let path_str = ed.settings.eprom_path.as_ref().map_or_else(
@@ -96,7 +99,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
             rule(ui);
             body(
                 ui,
-                "Synthesis core powered by FSVR (github.com/musicastudio/FSVR), licensed under GNU GPL v3.0. UI built on zerosize-ui (Apache-2.0) and nih-plug (ISC). Parametric 1U rack CAD modeled in Sculta.",
+                "eight-rs, copyright © 2026 Zerosize Audio. Synthesis core: FSVR, by Musica Studio and contributors. Free software under the GNU GPL v3.0: you may share and change it under that license. It comes with NO WARRANTY. License, source and credits: github.com/zerosize-audio/eight-rs. Not affiliated with Yamaha.",
             );
             if let Some(msg) = &ed.status_msg {
                 note(ui, msg);

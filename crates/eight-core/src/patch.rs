@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Structured representation of the Yamaha FS1R device state (System + Performance + 4 Voices + Fseq)
 //! backed directly by the exact FS1R bulk-dump byte layouts used by `fsvr::Device`.
 

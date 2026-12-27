@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! DAW parameters, persisted patch state, and authentic Yamaha FS1R panel `zerosize_ui::Skin`.
 
 use std::sync::{Arc, Mutex};

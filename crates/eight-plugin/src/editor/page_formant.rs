@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `FORMANT` tab: 8 Unvoiced Formant Operators (UNV 1..8) + Live 8-Track Formant Sequence
 //! (Fseq) spectrum & playback head visualizer and full Fseq parameter controls.
 

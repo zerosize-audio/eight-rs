@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Unified `zerosize-ui` editor for **eight-rs** (Yamaha FS1R on FSVR core).
 
 pub mod analyzer;

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! **eight-rs** — Yamaha FS1R VST3 & CLAP synthesizer plugin built on top of the
 //! [FSVR](https://github.com/musicastudio/FSVR) synthesis core (GPLv3) and
 //! [`zerosize-ui`](https://github.com/zerosize-audio/ui).
@@ -65,7 +68,7 @@ impl Default for EightPlugin {
 impl Plugin for EightPlugin {
     const NAME: &'static str = "eight-rs";
     const VENDOR: &'static str = "Zerosize Audio";
-    const URL: &'static str = "https://github.com/musicastudio/FSVR";
+    const URL: &'static str = env!("CARGO_PKG_REPOSITORY");
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 

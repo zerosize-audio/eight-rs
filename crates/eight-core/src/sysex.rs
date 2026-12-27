@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Yamaha FS1R MIDI `SysEx` encoders, algorithm topology metadata, and hardware enum tables.
 
 /// Build a 10-byte FS1R Parameter Change `SysEx` message (`F0 43 10 5E ah am al msb lsb F7`).
@@ -65,7 +68,7 @@ pub struct AlgTopology {
 /// Raw FS1R 88-algorithm descriptor words (matching FSVR's `src/fs1r/algorithms.h` bit meanings:
 /// `t0`: bits 3..5 input select [0/1 none, 3 fb, 4 chain, 5 held, 6 sum], bit 2 write fb, bit 1 write held;
 /// `t1`: bit 0 carrier, bit 2 add to sum, bit 1 clear sum before add).
-/// Decoded cleanly from Yamaha FS1R Owner's Manual Algorithm Chart (Algorithms 1..88).
+/// The words are Yamaha's data, see [`ALG_WORDS`].
 #[must_use]
 pub fn decode_algorithm(alg_idx: usize) -> AlgTopology {
     // Include compact topology decoding directly matching the 88 Yamaha FS1R algorithms.
@@ -363,7 +366,10 @@ pub const CTRL_SOURCES: [&str; 14] = [
     "MC 4",
 ];
 
-// 88 Yamaha FS1R algorithm connection descriptors (for UI topology graph rendering).
+/// 88 FS1R algorithm connection descriptors, used to draw the algorithm graph.
+///
+/// The same bytes as FSVR's `src/fs1r/algorithms.h`, which was extracted from Yamaha's v1.20
+/// EPROM. They are Yamaha's data and not covered by this project's license; see `NOTICE.md`.
 const ALG_WORDS: [[u8; 16]; 88] = [
     [
         0x1d, 0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00,

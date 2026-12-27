@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Safe Rust wrapper around the [FSVR](https://github.com/musicastudio/FSVR) Yamaha FS1R
 //! synthesis engine (`GPLv3`), plus typed FS1R `SysEx` and patch state modeling.
 

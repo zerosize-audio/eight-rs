@@ -1,4 +1,7 @@
-//! `PARTS` tab: 4-Part Performance multitimbral mixer (enable, MIDI channel, voice mode,
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! `PARTS` tab: 4-Part Performance multitimbral mixer (enable, voice mode,
 //! polyphony reserve, volume, pan, tune, note limits, portamento, sends) + 8 Controller Sets.
 
 use eight_core::sysex::CTRL_DESTS;

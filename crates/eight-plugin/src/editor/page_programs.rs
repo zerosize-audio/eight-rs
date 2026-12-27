@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! `PROGRAMS` tab: Searchable bank browser (Built-in Algorithmic Init / BYO EPROM Performances,
 //! Voices, Fseqs), inline patch rename, revert, and `.syx` import/export.
 
@@ -115,7 +118,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
             ui.add_space(12.0);
             zerosize_ui::body(
                 ui,
-                "eight-rs commits zero Yamaha factory preset banks. Load your own 2 MB Yamaha FS1R v1.20 EPROM dump (or .zip archive) in SETUP to unlock all 384 Performances (PrA-PrC), 1,408 Voices (Native + DX7), and 90 Formant Sequences — or import any .syx bank.",
+                "eight-rs doesn't include Yamaha's factory presets. Load a 2 MB v1.20 EPROM dump from your own FS1R (or a .zip of it) in SETUP to unlock all 384 Performances (PrA-PrC), 1,408 Voices (Native + DX7), and 90 Formant Sequences — or import any .syx bank.",
             );
             ui.add_space(20.0);
             if ui

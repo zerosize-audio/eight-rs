@@ -76,6 +76,10 @@ jobs:
           cmake -S packaging/auv2 -B target/auv2 -DCMAKE_BUILD_TYPE=Release
           cmake --build target/auv2 --parallel
 
+      - name: Collect license texts
+        if: runner.os == 'macOS'
+        run: python3 scripts/third_party_licenses.py target/licenses
+
       - name: Upload macOS plugin bundles
         if: runner.os == 'macOS'
         uses: actions/upload-artifact@v4
@@ -85,3 +89,4 @@ jobs:
             target/bundled/eight-rs.vst3
             target/bundled/eight-rs.clap
             target/auv2/eight-rs.component
+            target/licenses

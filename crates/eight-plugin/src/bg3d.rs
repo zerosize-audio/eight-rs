@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! OpenGL 3.2 Core architectural hidden-line renderer of the Sculta Yamaha FS1R 1U rack CAD,
 //! implementing `zerosize_ui::Backdrop` with skin-driven linear colors and per-tab camera views.
 

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Editor window scaling and aspect-locked resize grip (matching `zerosize-audio/bluebox`
 //! and `k5000rs` AU/CLAP/VST3 resize-drag fixes).
 //!
