@@ -15,9 +15,6 @@ license = "GPL-3.0-only"
 authors = ["Zerosize Audio <hello@zerosize.audio>"]
 repository = "https://github.com/zerosize-audio/eight-rs"
 homepage = "https://github.com/zerosize-audio/eight-rs"
-readme = "README.md"
-keywords = ["audio", "synthesizer", "vst3", "clap", "fs1r"]
-categories = ["multimedia::audio"]
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

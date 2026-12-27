@@ -5,6 +5,10 @@
 //! [FSVR](https://github.com/musicastudio/FSVR) synthesis core (GPLv3) and
 //! [`zerosize-ui`](https://github.com/zerosize-audio/ui).
 
+// `nih_export_vst3!` expands `vst3_com::vtable!`, which ends an expression in a semicolon. The macro
+// is in the vst3-sys dependency, so it can't be fixed here. The lint is newer than our minimum Rust.
+#![allow(unknown_lints, semicolon_in_expressions_from_non_local_macros)]
+
 pub mod bg3d;
 pub mod editor;
 pub mod engine;

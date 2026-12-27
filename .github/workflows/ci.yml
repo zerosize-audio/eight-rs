@@ -50,6 +50,8 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
+          # Pinned: new lints in a new stable release would otherwise fail `-D warnings`.
+          toolchain: "1.101.0"
           components: rustfmt, clippy
 
       - name: Cache Cargo artifacts

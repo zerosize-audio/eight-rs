@@ -882,7 +882,7 @@ mod catalog_tests {
 
         // Test byte-swapped (mark 0x1C8000..4 = [0,0,0,4] after swap)
         let mut swapped = raw;
-        for ch in swapped.chunks_exact_mut(2) {
+        for ch in swapped.as_chunks_mut::<2>().0 {
             ch.swap(0, 1);
         }
         swapped[0x1C_8000..0x1C_8004].copy_from_slice(&[0, 0, 0, 4]);

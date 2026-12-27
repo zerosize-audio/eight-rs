@@ -237,7 +237,7 @@ impl AnalyzerState {
         let n = self.snap_l.len();
         for i in 0..n {
             self.mono[i] = match self.channel {
-                InputChannel::MonoSum => 0.5 * (self.snap_l[i] + self.snap_r[i]),
+                InputChannel::MonoSum => f32::midpoint(self.snap_l[i], self.snap_r[i]),
                 InputChannel::Left => self.snap_l[i],
                 InputChannel::Right => self.snap_r[i],
             };
@@ -403,10 +403,7 @@ impl AnalyzerState {
             let center = a0 + i;
             let lo = center.saturating_sub(4);
             let hi = (center + 4).min(n - 1);
-            let mut sum = 0.0f32;
-            for k in lo..=hi {
-                sum += self.mono[k];
-            }
+            let sum: f32 = self.mono[lo..=hi].iter().sum();
             let v = sum / (hi - lo + 1) as f32;
             self.scope_wave[i] = v;
             max_abs = max_abs.max(v.abs());

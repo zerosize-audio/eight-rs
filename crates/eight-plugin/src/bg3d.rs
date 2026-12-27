@@ -96,7 +96,7 @@ fn visit_gltf_node(
             }
             if let Some(indices) = reader.read_indices() {
                 let idx: Vec<u32> = indices.into_u32().collect();
-                for tri in idx.chunks_exact(3) {
+                for tri in idx.as_chunks::<3>().0 {
                     raw_tris.push([base + tri[0], base + tri[1], base + tri[2]]);
                 }
             } else {
@@ -142,9 +142,9 @@ impl MeshData {
             }
         }
         let center = [
-            0.5 * (mn[0] + mx[0]),
-            0.5 * (mn[1] + mx[1]),
-            0.5 * (mn[2] + mx[2]),
+            f32::midpoint(mn[0], mx[0]),
+            f32::midpoint(mn[1], mx[1]),
+            f32::midpoint(mn[2], mx[2]),
         ];
         let extent = (mx[0] - mn[0])
             .max(mx[1] - mn[1])
