@@ -65,10 +65,10 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                     .clicked()
                     && let Some(p) = ed.settings.eprom_path.clone()
                 {
-                    ed.shared.push_cmd(EngineCmd::LoadRom(p));
+                    ed.load_eprom(p);
                 }
             });
-            note(ui, &ed.telemetry.rom_status);
+            note(ui, ed.rom_status());
 
             ui.add_space(12.0);
             ui.add(Label::section("PATCH SYSEX I/O"));
@@ -78,7 +78,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 if ui.add(Button::new("IMPORT .SYX")).clicked() {
                     os_files::pick_file_async(
                         "Import FS1R / DX7 SysEx",
-                        &["syx", "mid"],
+                        &["syx"],
                         ed.syx_in_tx.clone(),
                     );
                 }

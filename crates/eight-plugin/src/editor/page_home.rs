@@ -61,9 +61,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
                     Step::Next => (ed.selected_prog + 1) % max_n,
                 };
                 if rom_ok {
-                    ed.selected_prog = next;
-                    ed.shared
-                        .push_cmd(crate::engine::EngineCmd::LoadRomPerf(next as i32));
+                    ed.load_rom_performance(next);
                 } else {
                     ed.load_template(next);
                 }
@@ -180,8 +178,9 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
         ed.patch.voice(p0, 0x3D)
     );
     let unv_on = (0..8).any(|o| ed.patch.op(p0, o, 35 + 11) > 0);
-    let fseq_detail = if ed.telemetry.fseq_frames > 0 {
-        format!("{} FRM", ed.telemetry.fseq_frames)
+    let fseq_frames = ed.patch.fseq_frames().len();
+    let fseq_detail = if fseq_frames > 0 {
+        format!("{fseq_frames} FRM")
     } else if unv_on {
         "UNV ACTIVE".to_owned()
     } else {
@@ -216,7 +215,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
                     .layout(NodeLayout::Column),
                 Node::new("FORMANT")
                     .detail(&fseq_detail)
-                    .state(if unv_on || ed.telemetry.fseq_frames > 0 {
+                    .state(if unv_on || fseq_frames > 0 {
                         NodeState::On
                     } else {
                         NodeState::Off
@@ -265,28 +264,25 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
     );
 
     // ---- Bottom Row: 8 Large DAW-Automatable Master Performance Encoders (E1..E8) ----
-    let enc_defs: [(&str, &str, &nih_plug::prelude::IntParam, u8); 8] = [
-        ("E1", "KNOB 1", &ed.params.knob1, 16),
-        ("E2", "KNOB 2", &ed.params.knob2, 17),
-        ("E3", "KNOB 3", &ed.params.knob3, 18),
-        ("E4", "KNOB 4", &ed.params.knob4, 19),
-        ("E5", "CUTOFF", &ed.params.cutoff, 74),
-        ("E6", "RESO", &ed.params.reso, 71),
-        ("E7", "FORMANT", &ed.params.formant, 14),
-        ("E8", "FM DEPTH", &ed.params.fm_depth, 15),
+    let enc_defs: [(&str, &str, &nih_plug::prelude::IntParam); 8] = [
+        ("E1", "KNOB 1", &ed.params.knob1),
+        ("E2", "KNOB 2", &ed.params.knob2),
+        ("E3", "KNOB 3", &ed.params.knob3),
+        ("E4", "KNOB 4", &ed.params.knob4),
+        ("E5", "CUTOFF", &ed.params.cutoff),
+        ("E6", "RESO", &ed.params.reso),
+        ("E7", "FORMANT", &ed.params.formant),
+        ("E8", "FM DEPTH", &ed.params.fm_depth),
     ];
 
     let col_w = content.width() / 8.0;
-    for (i, (slot, label, param, cc)) in enc_defs.into_iter().enumerate() {
+    for (i, (slot, label, param)) in enc_defs.into_iter().enumerate() {
         let cx = x0 + col_w * (i as f32) + (col_w - 112.0) * 0.5;
         at(
             ui,
             Rect::from_min_size(Pos2::new(cx, y0 + 480.0), vec2(124.0, 186.0)),
             |ui| {
-                if let Some(val) = daw_knob(ui, param, setter, slot, label, KnobSize::Large) {
-                    ed.shared
-                        .push_cmd(crate::engine::EngineCmd::Midi(vec![0xB0, cc, val as u8]));
-                }
+                daw_knob(ui, param, setter, slot, label, KnobSize::Large);
             },
         );
     }

@@ -154,7 +154,8 @@ impl FsvrDevice {
 
     #[must_use]
     pub fn next_midi_out(&mut self) -> Option<Vec<u8>> {
-        let mut buf = vec![0u8; 4096];
+        // The longest message is a 512-frame Fseq dump, a little over 25 KB
+        let mut buf = vec![0u8; 32 * 1024];
         let n = unsafe { ffi::fsvr_next_midi_out(self.raw.as_ptr(), buf.as_mut_ptr(), buf.len()) };
         if n == 0 {
             None
@@ -172,6 +173,12 @@ impl FsvrDevice {
             unsafe { ffi::fsvr_get_state(self.raw.as_ptr(), buf.as_mut_ptr(), buf.len()) };
         }
         buf
+    }
+
+    /// Write the state into `buf` and return its length, or `None` if it doesn't fit.
+    pub fn get_state_into(&self, buf: &mut [u8]) -> Option<usize> {
+        let n = unsafe { ffi::fsvr_get_state(self.raw.as_ptr(), buf.as_mut_ptr(), buf.len()) };
+        (n <= buf.len()).then_some(n)
     }
 
     #[must_use]
@@ -193,7 +200,7 @@ impl FsvrDevice {
     }
 
     pub fn load_rom(&mut self, path: &Path) -> bool {
-        let Ok(cpath) = CString::new(path.to_string_lossy().as_bytes()) else {
+        let Ok(cpath) = CString::new(path.as_os_str().as_encoded_bytes()) else {
             return false;
         };
         unsafe { ffi::fsvr_load_rom(self.raw.as_ptr(), cpath.as_ptr()) != 0 }

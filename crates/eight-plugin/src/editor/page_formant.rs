@@ -4,6 +4,7 @@
 //! `FORMANT` tab: 8 Unvoiced Formant Operators (UNV 1..8) + Live 8-Track Formant Sequence
 //! (Fseq) spectrum & playback head visualizer and full Fseq parameter controls.
 
+use eight_core::Fs1rState;
 use eight_core::sysex::UNV_MODES;
 use nih_plug_egui::egui::{Align2, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use zerosize_ui::{Capsule, KnobSize, Label, Segment, Skin, Switch, Type, paint_tracked, rule};
@@ -137,7 +138,13 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                         .default(st)
                         .id_salt(("fseqk", idx)),
                 );
-                if resp.changed() {
+                let rom_ok = ed
+                    .shared
+                    .rom_loaded
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if resp.changed() && idx == 0x17 && rom_ok {
+                    ed.pick_rom_fseq(val as usize + 1);
+                } else if resp.changed() {
                     let syx = if is_wide {
                         ed.patch.set_perf_c_wide(idx, val as u16)
                     } else {
@@ -229,14 +236,16 @@ fn draw_fseq_visualizer(ed: &EditorUi, ui: &mut Ui, rect: Rect, part: usize) {
         StrokeKind::Inside,
     );
 
-    let frames = &ed.telemetry.fseq_preview;
+    let frames = ed.patch.fseq_frames();
     let title = if frames.is_empty() {
         "FORMANT SPECTRUM · UNVOICED 8-BAND FORMANT OVERVIEW (LOAD EPROM OR .SYX FOR FSEQ)"
             .to_owned()
     } else {
         format!(
             "FSEQ: {} · {} FRAMES · POS {}",
-            ed.telemetry.fseq_name, ed.telemetry.fseq_frames, ed.telemetry.fseq_pos
+            ed.patch.fseq_name(),
+            frames.len(),
+            ed.telemetry.fseq_pos
         )
     };
     paint_tracked(
@@ -303,8 +312,7 @@ fn draw_fseq_visualizer(ed: &EditorUi, ui: &mut Ui, rect: Rect, part: usize) {
             let mut pts = Vec::with_capacity(n);
             for (s, f) in frames.iter().enumerate() {
                 let x = plot.left() + plot.width() * (s as f32 / (n - 1) as f32);
-                // Frame bytes 2..18 store 8 voiced frequencies (hi/lo pairs)
-                let freq_word = (u16::from(f[2 + trk * 2]) << 7) | u16::from(f[3 + trk * 2]);
+                let freq_word = Fs1rState::fseq_voiced_freq(f, trk);
                 let y_norm = (f32::from(freq_word) / 16383.0).clamp(0.0, 1.0);
                 let y = plot.bottom() - y_norm * plot.height();
                 pts.push(pos2(x, y));

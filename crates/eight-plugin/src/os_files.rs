@@ -13,6 +13,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use eight_core::patch::EpromCatalog;
 use serde::{Deserialize, Serialize};
 
 pub const FS1R_EPROM_SIZE: usize = 2 * 1024 * 1024; // 2 MB v1.20 EPROM image
@@ -119,10 +120,16 @@ pub fn resolve_eprom_path(input: &Path) -> Result<PathBuf, String> {
                 continue;
             }
             if entry.size() as usize == FS1R_EPROM_SIZE {
-                let mut bytes = Vec::with_capacity(FS1R_EPROM_SIZE);
+                // The size in the zip's header can lie, so stop reading just past the size we want.
+                let mut bytes = Vec::with_capacity(FS1R_EPROM_SIZE + 1);
                 entry
+                    .by_ref()
+                    .take(FS1R_EPROM_SIZE as u64 + 1)
                     .read_to_end(&mut bytes)
                     .map_err(|e| format!("Zip extract error: {e}"))?;
+                if !EpromCatalog::is_fs1r_image(&bytes) {
+                    continue;
+                }
                 let rom_dir = data_dir().join("rom");
                 fs::create_dir_all(&rom_dir).map_err(|e| format!("Cannot create rom dir: {e}"))?;
                 let out_path = rom_dir.join("fs1r_eprom.bin");
@@ -140,6 +147,10 @@ pub fn resolve_eprom_path(input: &Path) -> Result<PathBuf, String> {
             "Expected 2,097,152-byte FS1R v1.20 EPROM, got {} bytes",
             meta.len()
         ));
+    }
+    let bytes = fs::read(input).map_err(|e| format!("Cannot read file: {e}"))?;
+    if !EpromCatalog::is_fs1r_image(&bytes) {
+        return Err("This 2 MB file isn't an FS1R v1.20 EPROM".into());
     }
     Ok(input.to_path_buf())
 }

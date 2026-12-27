@@ -16,6 +16,7 @@ pub mod os_files;
 pub mod params;
 pub mod scale;
 pub mod value_entry;
+pub mod workbench;
 
 use std::sync::Arc;
 
@@ -23,14 +24,19 @@ use nih_plug::prelude::*;
 use nih_plug_egui::create_egui_editor;
 
 use crate::editor::EditorUi;
-use crate::engine::{Engine, EngineCmd, Shared};
+use crate::engine::{Engine, Shared};
 use crate::params::{EightParams, fs1r_skin};
+
+/// Where a patch load leaves the eight host knobs inside the engine.
+const KNOBS_AT_REST: [i32; 8] = [64; 8];
 
 pub struct EightPlugin {
     params: Arc<EightParams>,
     shared: Arc<Shared>,
     engine: Engine,
+    /// What the engine last got from each host knob.
     last_cc: [i32; 8],
+    last_patch_loads: u64,
     last_fx_bypass: bool,
     scratch_l: Vec<f32>,
     scratch_r: Vec<f32>,
@@ -43,25 +49,18 @@ impl Default for EightPlugin {
         if let Some(saved) = params.load_patch() {
             shared.publish_patch(saved);
         }
-        let settings = os_files::load_settings();
+        params
+            .persisted_sysex
+            .follow(Arc::clone(&shared.engine_dump));
         let mut engine = Engine::new(Arc::clone(&shared));
-        shared.push_cmd(EngineCmd::SetPolyphony(settings.polyphony));
-        shared.push_cmd(EngineCmd::SetFilterPoly32(settings.filter_poly32));
-        shared.push_cmd(EngineCmd::SetSpeed(settings.speed_tier));
-        shared.push_cmd(EngineCmd::SetBend14(settings.bend14));
-        shared.push_cmd(EngineCmd::SetCutoffGlide(settings.cutoff_glide));
-        if let Some(eprom) = settings.eprom_path
-            && eprom.exists()
-        {
-            shared.push_cmd(EngineCmd::LoadRom(eprom));
-        }
-        engine.drain_commands();
+        engine.setup(&os_files::load_settings());
 
         Self {
             params,
             shared,
             engine,
-            last_cc: [64; 8],
+            last_cc: KNOBS_AT_REST,
+            last_patch_loads: 0,
             last_fx_bypass: false,
             scratch_l: vec![0.0; 2048],
             scratch_r: vec![0.0; 2048],
@@ -123,8 +122,9 @@ impl Plugin for EightPlugin {
         self.engine
             .set_sample_rate(f64::from(buffer_config.sample_rate));
         if let Some(saved) = self.params.load_patch() {
-            self.shared.push_cmd(EngineCmd::SetState(Box::new(saved)));
+            self.shared.push_state(&saved);
             self.engine.drain_commands();
+            self.shared.publish_patch(saved);
         }
         let max_n = buffer_config.max_buffer_size as usize;
         if self.scratch_l.len() < max_n {
@@ -135,8 +135,7 @@ impl Plugin for EightPlugin {
     }
 
     fn reset(&mut self) {
-        self.shared.push_cmd(EngineCmd::AllNotesOff);
-        self.engine.drain_commands();
+        self.engine.all_notes_off();
     }
 
     fn process(
@@ -162,6 +161,13 @@ impl Plugin for EightPlugin {
             self.params.formant.value(),
             self.params.fm_depth.value(),
         ];
+        // A patch load drops the knobs' offsets inside the engine, but the host still shows them:
+        // send every knob that isn't at rest again.
+        self.engine.drain_commands();
+        if self.engine.patch_loads() != self.last_patch_loads {
+            self.last_patch_loads = self.engine.patch_loads();
+            self.last_cc = KNOBS_AT_REST;
+        }
         for i in 0..8 {
             if cur_cc[i] != self.last_cc[i] {
                 self.last_cc[i] = cur_cc[i];

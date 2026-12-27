@@ -3,13 +3,16 @@
 
 //! DAW parameters, persisted patch state, and authentic Yamaha FS1R panel `zerosize_ui::Skin`.
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use eight_core::Fs1rState;
+use nih_plug::params::persist::PersistentField;
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use zerosize_ui::Skin;
 
+use crate::engine::EngineDump;
 use crate::os_files;
 use crate::scale;
 
@@ -31,7 +34,7 @@ pub struct EightParams {
 
     /// Full FS1R `SysEx` bulk-dump hex string persisted inside DAW projects.
     #[persist = "patch-sysex"]
-    pub persisted_sysex: Arc<Mutex<String>>,
+    pub persisted_sysex: PatchField,
 
     /// E1: Hardware Knob 1 (CC 16)
     #[id = "knob1"]
@@ -70,7 +73,7 @@ impl Default for EightParams {
         let init_hex = hex_encode(&Fs1rState::init_template(0).to_sysex_stream());
         Self {
             editor_state: EguiState::from_size(initial_size.0, initial_size.1),
-            persisted_sysex: Arc::new(Mutex::new(init_hex)),
+            persisted_sysex: PatchField::new(init_hex),
             knob1: IntParam::new("Knob 1", 64, IntRange::Linear { min: 0, max: 127 }),
             knob2: IntParam::new("Knob 2", 64, IntRange::Linear { min: 0, max: 127 }),
             knob3: IntParam::new("Knob 3", 64, IntRange::Linear { min: 0, max: 127 }),
@@ -84,17 +87,68 @@ impl Default for EightParams {
     }
 }
 
+/// The patch as the project saves it. A program change replaces the patch inside the engine, also
+/// while the editor is closed, so reading this first takes over what the engine has.
+pub struct PatchField {
+    hex: Mutex<String>,
+    engine: OnceLock<Arc<EngineDump>>,
+    seen_rev: AtomicU64,
+}
+
+impl PatchField {
+    fn new(hex: String) -> Self {
+        Self {
+            hex: Mutex::new(hex),
+            engine: OnceLock::new(),
+            seen_rev: AtomicU64::new(0),
+        }
+    }
+
+    pub fn follow(&self, engine: Arc<EngineDump>) {
+        let _ = self.engine.set(engine);
+    }
+
+    /// The caller's patch is newer than anything the engine changed before now.
+    fn store(&self, hex: String) {
+        if let Some(engine) = self.engine.get() {
+            self.seen_rev.store(engine.rev(), Ordering::Release);
+        }
+        if let Ok(mut g) = self.hex.lock() {
+            *g = hex;
+        }
+    }
+}
+
+impl PersistentField<'_, String> for PatchField {
+    fn set(&self, new_value: String) {
+        self.store(new_value);
+    }
+
+    fn map<F, R>(&self, f: F) -> R
+    where
+        F: Fn(&String) -> R,
+    {
+        if let Some(engine) = self.engine.get() {
+            let rev = engine.rev();
+            if rev != self.seen_rev.load(Ordering::Acquire)
+                && let Some(patch) = engine.patch()
+            {
+                self.store(hex_encode(&patch.to_sysex_stream()));
+            }
+        }
+        f(&self.hex.lock().expect("no code panics with this lock held"))
+    }
+}
+
 impl EightParams {
     pub fn store_patch(&self, state: &Fs1rState) {
-        if let Ok(mut g) = self.persisted_sysex.lock() {
-            *g = hex_encode(&state.to_sysex_stream());
-        }
+        self.persisted_sysex
+            .store(hex_encode(&state.to_sysex_stream()));
     }
 
     #[must_use]
     pub fn load_patch(&self) -> Option<Fs1rState> {
-        let hex = self.persisted_sysex.lock().ok()?.clone();
-        let bytes = hex_decode(&hex)?;
+        let bytes = self.persisted_sysex.map(|hex| hex_decode(hex))?;
         Fs1rState::from_sysex_stream(&bytes)
     }
 }

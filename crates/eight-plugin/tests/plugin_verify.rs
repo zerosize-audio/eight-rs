@@ -23,7 +23,7 @@ fn plugin_engine_renders_audio_and_persists_patch_state() {
     assert_eq!(restored.perf_name(), "My Bell");
     assert_eq!(restored.voice(0, 0x57), 72);
 
-    shared.push_cmd(EngineCmd::SetState(Box::new(restored)));
+    shared.push_state(&restored);
     engine.drain_commands();
     engine.send_midi_direct(&[0x90, 60, 110]);
 

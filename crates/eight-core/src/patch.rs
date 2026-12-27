@@ -131,6 +131,14 @@ impl Fs1rState {
         perf[0x27] = 64; // Fseq level vel
         perf[0x48..0x50].fill(64); // controller depth 0
 
+        // Knobs 1-4 (HOME's E1-E4) move EG attack, EG release, reverb send and pan, on every part
+        for (set, dest) in [24, 26, 19, 18].into_iter().enumerate() {
+            perf[0x28 + set] = 0x0F; // parts 1-4
+            perf[0x31 + 2 * set] = 1 << set; // source: this knob
+            perf[0x40 + set] = dest;
+            perf[0x48 + set] = 127; // full depth
+        }
+
         // Neutral FX defaults (Reverb Hall 1 low return, Variation off, Insertion thru, flat EQ)
         let fx = &mut perf[PERF_FX_OFFSET..PERF_FX_OFFSET + PERF_FX_LEN];
         fx[0x58] = 1; // Reverb Type = Hall 1 (10 01 28 -> offset 48+0x28 = 88 = 0x58)
@@ -492,6 +500,40 @@ impl Fs1rState {
         s
     }
 
+    // ---- Fseq helpers ----
+    /// The frames of the patch's own Fseq: pitch hi/lo, then eight bytes each of voiced frequency hi,
+    /// lo and level, and of unvoiced frequency hi, lo and level.
+    #[must_use]
+    pub fn fseq_frames(&self) -> &[[u8; 50]] {
+        let Some(raw) = self.fseq_raw.as_deref().filter(|r| r.len() > 32) else {
+            return &[];
+        };
+        let frames = raw[32..].as_chunks::<50>().0;
+        &frames[..frames.len().min(128 * (usize::from(raw[0x1B] & 3) + 1))]
+    }
+
+    /// The part that plays the Fseq, 0 to 3.
+    #[must_use]
+    pub fn fseq_part(&self) -> Option<u8> {
+        (self.perf_c(0x15) & 7).checked_sub(1)
+    }
+
+    /// Voiced frequency of `track` in an Fseq frame, 0 to 16383 on a logarithmic scale.
+    #[must_use]
+    pub fn fseq_voiced_freq(frame: &[u8; 50], track: usize) -> u16 {
+        let track = track.min(7);
+        (u16::from(frame[2 + track]) << 7) | u16::from(frame[10 + track])
+    }
+
+    #[must_use]
+    pub fn fseq_name(&self) -> String {
+        self.fseq_raw
+            .as_deref()
+            .and_then(|r| r.get(..8))
+            .map(clean_ascii)
+            .unwrap_or_default()
+    }
+
     // ---- Performance Common helpers ----
     #[must_use]
     pub fn perf_name(&self) -> String {
@@ -749,6 +791,21 @@ impl EpromCatalog {
     pub fn from_file(path: &std::path::Path) -> Option<Self> {
         let bytes = std::fs::read(path).ok()?;
         Self::from_bytes(bytes)
+    }
+
+    /// Whether a file looks like an FS1R EPROM: nearly all of the 384 performance names, in either
+    /// byte order, have to be readable text. Rejects blank images and other 2 MB files.
+    #[must_use]
+    pub fn is_fs1r_image(d: &[u8]) -> bool {
+        d.len() == Self::EPROM_LEN
+            && (0..384)
+                .filter(|i| {
+                    let name = &d[0x00_A000 + i * 400..][..12];
+                    name.iter().all(|b| (0x20..=0x7F).contains(b))
+                        && name.iter().any(u8::is_ascii_alphanumeric)
+                })
+                .count()
+                >= 360
     }
 
     #[must_use]

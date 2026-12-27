@@ -4,13 +4,14 @@
 //! Real-time audio engine wrapper around `eight_core::FsvrDevice`, lock-free `AnalyzerRing`,
 //! MIDI/SysEx command bridge, and live telemetry/meter snapshots for the `zerosize-ui` editor.
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use eight_core::patch::EpromCatalog;
 use eight_core::{Fs1rState, FsvrDevice};
+
+use crate::os_files::UserSettings;
+use crate::workbench;
 
 pub const ANALYZER_RING_LEN: usize = 16_384; // power of two (~341 ms at 48 kHz)
 
@@ -78,17 +79,38 @@ impl AnalyzerRing {
     }
 }
 
+/// A short MIDI or parameter message, held in place so that the audio thread has nothing to free.
+#[derive(Clone, Copy, Debug)]
+pub struct ShortMidi {
+    len: u8,
+    bytes: [u8; 12],
+}
+
+impl ShortMidi {
+    /// `None` if `message` is longer than any parameter change.
+    #[must_use]
+    pub fn new(message: &[u8]) -> Option<Self> {
+        let mut bytes = [0; 12];
+        bytes.get_mut(..message.len())?.copy_from_slice(message);
+        Some(Self {
+            len: message.len() as u8,
+            bytes,
+        })
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+}
+
 /// Commands queued from the UI thread to the audio/FSVR engine.
-#[derive(Clone, Debug)]
 pub enum EngineCmd {
-    Midi(Vec<u8>),
-    SetState(Box<Fs1rState>),
-    LoadTemplate(usize),
-    LoadRom(PathBuf),
-    LoadRomPerf(i32),
-    LoadRomVoice { part: i32, index: i32 },
-    LoadRomFseq(i32),
-    LoadSyx { data: Vec<u8>, pick: i32, part: i32 },
+    Midi(ShortMidi),
+    /// A whole patch, as the bulk dumps `Fs1rState::to_sysex_stream` makes.
+    SetState(Box<[u8]>),
+    /// Play on this device from now on (it has the EPROM loaded).
+    SwapDevice(FsvrDevice),
     SetPolyphony(i32),
     SetFilterPoly32(bool),
     SetSpeed(i32),
@@ -100,20 +122,16 @@ pub enum EngineCmd {
 }
 
 /// Live visual telemetry published by the engine for the GUI.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Telemetry {
     pub op_levels: [[[f32; 8]; 2]; 4],
     pub part_peaks: [f32; 4],
     pub op_wave: [f32; 128],
     pub op_wave_part: usize,
     pub op_wave_idx: usize,
-    pub fseq_name: String,
     pub fseq_frames: i32,
     pub fseq_pos: i32,
     pub fseq_part: i32,
-    pub fseq_preview: Vec<[u8; 50]>,
-    pub rom_status: String,
-    pub eprom_catalog: Option<Arc<EpromCatalog>>,
 }
 
 impl Default for Telemetry {
@@ -124,14 +142,54 @@ impl Default for Telemetry {
             op_wave: [0.0; 128],
             op_wave_part: 0,
             op_wave_idx: 0,
-            fseq_name: String::new(),
             fseq_frames: 0,
             fseq_pos: 0,
             fseq_part: -1,
-            fseq_preview: Vec::new(),
-            rom_status: "NO EPROM LOADED (ALGORITHMIC INIT MODE)".to_owned(),
-            eprom_catalog: None,
         }
+    }
+}
+
+/// Room for a whole device state: with a 512-frame Fseq, a dump is about 29 KB.
+const DUMP_CAPACITY: usize = 48 * 1024;
+
+/// The patch as the engine last changed it by itself, on a MIDI program change. The audio thread
+/// only copies bytes in; the editor and the project save parse them.
+pub struct EngineDump {
+    bytes: Mutex<Vec<u8>>,
+    rev: AtomicU64,
+}
+
+impl Default for EngineDump {
+    fn default() -> Self {
+        Self {
+            bytes: Mutex::new(Vec::with_capacity(DUMP_CAPACITY)),
+            rev: AtomicU64::new(0),
+        }
+    }
+}
+
+impl EngineDump {
+    /// Goes up each time the engine changes the patch.
+    #[must_use]
+    pub fn rev(&self) -> u64 {
+        self.rev.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn patch(&self) -> Option<Fs1rState> {
+        let bytes = self.bytes.lock().ok()?.clone();
+        Fs1rState::from_sysex_stream(&bytes)
+    }
+
+    /// Returns false, for another try later, if a reader has the lock.
+    fn store(&self, state: &[u8]) -> bool {
+        let Ok(mut bytes) = self.bytes.try_lock() else {
+            return false;
+        };
+        bytes.clear();
+        bytes.extend_from_slice(state);
+        self.rev.fetch_add(1, Ordering::Release);
+        true
     }
 }
 
@@ -139,6 +197,9 @@ impl Default for Telemetry {
 pub struct Shared {
     pub analyzer: AnalyzerRing,
     pub cmds: Mutex<Vec<EngineCmd>>,
+    /// Commands the audio thread is done with, for another thread to free.
+    done: Mutex<Vec<EngineCmd>>,
+    pub engine_dump: Arc<EngineDump>,
     pub patch_snapshot: Mutex<Fs1rState>,
     pub patch_rev: AtomicU64,
     pub telemetry: Mutex<Telemetry>,
@@ -152,8 +213,9 @@ pub struct Shared {
     pub auditioning: AtomicBool,
     pub midi_rx_count: AtomicU64,
     pub sysex_tx_count: AtomicU64,
-    pub current_template: AtomicI32,
 }
+
+const CMD_CAPACITY: usize = 256;
 
 impl Default for Shared {
     fn default() -> Self {
@@ -166,7 +228,9 @@ impl Shared {
     pub fn new() -> Self {
         Self {
             analyzer: AnalyzerRing::new(),
-            cmds: Mutex::new(Vec::with_capacity(64)),
+            cmds: Mutex::new(Vec::with_capacity(CMD_CAPACITY)),
+            done: Mutex::new(Vec::with_capacity(CMD_CAPACITY)),
+            engine_dump: Arc::default(),
             patch_snapshot: Mutex::new(Fs1rState::init_template(0)),
             patch_rev: AtomicU64::new(1),
             telemetry: Mutex::new(Telemetry::default()),
@@ -180,11 +244,14 @@ impl Shared {
             auditioning: AtomicBool::new(false),
             midi_rx_count: AtomicU64::new(0),
             sysex_tx_count: AtomicU64::new(0),
-            current_template: AtomicI32::new(0),
         }
     }
 
+    /// Queue a command. Not for the audio thread: it can wait, allocate and free.
     pub fn push_cmd(&self, cmd: EngineCmd) {
+        if let Ok(mut done) = self.done.lock() {
+            done.clear();
+        }
         if let Ok(mut q) = self.cmds.lock() {
             q.push(cmd);
         }
@@ -192,7 +259,16 @@ impl Shared {
 
     pub fn send_sysex(&self, bytes: &[u8]) {
         self.sysex_tx_count.fetch_add(1, Ordering::Relaxed);
-        self.push_cmd(EngineCmd::Midi(bytes.to_vec()));
+        if let Some(message) = ShortMidi::new(bytes) {
+            self.push_cmd(EngineCmd::Midi(message));
+        }
+    }
+
+    /// Play `state` from now on.
+    pub fn push_state(&self, state: &Fs1rState) {
+        self.push_cmd(EngineCmd::SetState(
+            state.to_sysex_stream().into_boxed_slice(),
+        ));
     }
 
     #[must_use]
@@ -211,7 +287,8 @@ impl Shared {
     }
 }
 
-/// Audio-thread engine owning `FsvrDevice` directly (zero locks on DSP path).
+/// Audio-thread engine owning `FsvrDevice` directly. What it shares with the editor it only
+/// `try_lock`s, and it leaves freeing memory to the other side.
 pub struct Engine {
     dev: FsvrDevice,
     shared: Arc<Shared>,
@@ -222,6 +299,11 @@ pub struct Engine {
     audition_held: Option<u8>,
     rt_accum_audio_sec: f64,
     rt_accum_cpu_sec: f64,
+    cmd_buf: Vec<EngineCmd>,
+    dump_buf: Vec<u8>,
+    /// Bytes of `dump_buf` still to hand over.
+    dump_len: Option<usize>,
+    patch_loads: u64,
 }
 
 impl Engine {
@@ -245,8 +327,12 @@ impl Engine {
             audition_held: None,
             rt_accum_audio_sec: 0.0,
             rt_accum_cpu_sec: 0.0,
+            cmd_buf: Vec::with_capacity(CMD_CAPACITY),
+            dump_buf: vec![0; DUMP_CAPACITY],
+            dump_len: None,
+            patch_loads: 0,
         };
-        engine.refresh_telemetry(true);
+        engine.refresh_telemetry();
         engine
     }
 
@@ -258,9 +344,54 @@ impl Engine {
             .set_sample_rate(self.sample_rate as f32);
     }
 
+    /// Load an EPROM image and the engine settings. Reads a file: not for the audio thread.
+    pub fn setup(&mut self, settings: &UserSettings) {
+        workbench::configure(&mut self.dev, settings);
+        if let Some(path) = &settings.eprom_path {
+            let ok = self.dev.load_rom(path);
+            self.shared.rom_loaded.store(ok, Ordering::Relaxed);
+        }
+    }
+
     pub fn send_midi_direct(&mut self, bytes: &[u8]) {
         self.shared.midi_rx_count.fetch_add(1, Ordering::Relaxed);
         self.dev.send_midi(bytes);
+        // With an EPROM, a program change replaces the patch inside the engine.
+        if bytes.first().is_some_and(|b| b & 0xF0 == 0xC0) && self.dev.rom_loaded() {
+            // Controllers write into the part's bytes. Put them at rest first, or the project would
+            // save what the knobs add as part of the patch. The host's knobs are sent again after.
+            for channel in 0..16 {
+                self.dev.send_midi(&[0xB0 | channel, 121, 0]);
+            }
+            self.dump_len = self.dev.get_state_into(&mut self.dump_buf);
+            self.patch_loads += 1;
+        }
+    }
+
+    /// Goes up with every patch load, which puts the controllers back to their resting places.
+    #[must_use]
+    pub fn patch_loads(&self) -> u64 {
+        self.patch_loads
+    }
+
+    pub fn all_notes_off(&mut self) {
+        self.dev.all_notes_off();
+        self.audition_held = None;
+    }
+
+    /// The patch as the engine has it. Allocates: not for the audio thread.
+    #[must_use]
+    pub fn state(&self) -> Fs1rState {
+        self.dev.get_state()
+    }
+
+    /// Hand the engine's own patch change to the editor and the project.
+    fn publish_dump(&mut self) {
+        if let Some(n) = self.dump_len
+            && self.shared.engine_dump.store(&self.dump_buf[..n])
+        {
+            self.dump_len = None;
+        }
     }
 
     /// Update FX bypass directly from the audio thread without touching the command mutex.
@@ -270,115 +401,69 @@ impl Engine {
     }
 
     pub fn drain_commands(&mut self) {
-        let cmds: Vec<EngineCmd> = {
+        {
             let Ok(mut q) = self.shared.cmds.try_lock() else {
                 return;
             };
             if q.is_empty() {
                 return;
             }
-            std::mem::take(&mut *q)
-        };
-        let mut sync_state = false;
-        for cmd in cmds {
-            match cmd {
-                EngineCmd::Midi(b) => {
-                    self.dev.send_midi(&b);
-                }
-                EngineCmd::SetState(st) => {
-                    self.dev.set_state(&st);
-                    self.shared.publish_patch(self.dev.get_state());
-                    sync_state = true;
-                }
-                EngineCmd::LoadTemplate(idx) => {
-                    let st = Fs1rState::init_template(idx);
+            // Swap rather than take, so both sides keep their buffer.
+            std::mem::swap(&mut *q, &mut self.cmd_buf);
+        }
+        let mut cmds = std::mem::take(&mut self.cmd_buf);
+        for cmd in &mut cmds {
+            self.run(cmd);
+        }
+        // Freed by the next `push_cmd`. If that isn't possible, freeing here is still better than
+        // running out of memory.
+        if let Ok(mut done) = self.shared.done.try_lock()
+            && done.len() + cmds.len() <= done.capacity()
+        {
+            done.append(&mut cmds);
+        }
+        cmds.clear();
+        self.cmd_buf = cmds;
+    }
+
+    fn run(&mut self, cmd: &mut EngineCmd) {
+        match cmd {
+            EngineCmd::Midi(m) => self.dev.send_midi(m.as_slice()),
+            EngineCmd::SetState(state) => {
+                self.dev.set_state_bytes(state);
+                self.patch_loads += 1;
+                self.dump_len = None;
+                self.refresh_telemetry();
+            }
+            EngineCmd::SwapDevice(dev) => {
+                std::mem::swap(&mut self.dev, dev);
+                self.dev.set_sample_rate(self.sample_rate);
+                self.shared
+                    .rom_loaded
+                    .store(self.dev.rom_loaded(), Ordering::Relaxed);
+                self.audition_held = None;
+                self.patch_loads += 1;
+                self.refresh_telemetry();
+            }
+            EngineCmd::SetPolyphony(v) => self.dev.set_polyphony(*v),
+            EngineCmd::SetFilterPoly32(on) => self.dev.set_filter_poly32(*on),
+            EngineCmd::SetSpeed(s) => self.dev.set_speed(*s),
+            EngineCmd::SetBend14(on) => self.dev.set_bend14(*on),
+            EngineCmd::SetCutoffGlide(on) => self.dev.set_cutoff_glide(*on),
+            EngineCmd::SetFxBypass(on) => self.set_fx_bypass_direct(*on),
+            EngineCmd::AllNotesOff => self.all_notes_off(),
+            EngineCmd::Audition(on) => {
+                self.shared.auditioning.store(*on, Ordering::Relaxed);
+                if *on {
+                    self.audition_timer = 0;
+                    self.audition_step = 0;
+                } else {
+                    if let Some(n) = self.audition_held.take() {
+                        self.dev.send_note_off(0, n);
+                    }
                     self.dev.all_notes_off();
-                    self.dev.set_state(&st);
-                    self.shared
-                        .current_template
-                        .store(idx as i32, Ordering::Relaxed);
-                    self.shared.publish_patch(self.dev.get_state());
-                    sync_state = true;
-                }
-                EngineCmd::LoadRom(path) => {
-                    let ok = self.dev.load_rom(&path);
-                    self.shared.rom_loaded.store(ok, Ordering::Relaxed);
-                    let catalog = if ok {
-                        EpromCatalog::from_file(&path).map(Arc::new)
-                    } else {
-                        None
-                    };
-                    if let Ok(mut t) = self.shared.telemetry.lock() {
-                        t.eprom_catalog = catalog;
-                        t.rom_status = if ok {
-                            "EPROM LOADED · 384 PERF · 1408 VOICES · 90 FSEQ".to_owned()
-                        } else {
-                            format!("FAILED TO LOAD EPROM: {}", path.display())
-                        };
-                    }
-                    sync_state = true;
-                }
-                EngineCmd::LoadRomPerf(idx) => {
-                    if self.dev.load_rom_performance(idx) {
-                        self.shared.publish_patch(self.dev.get_state());
-                        sync_state = true;
-                    }
-                }
-                EngineCmd::LoadRomVoice { part, index } => {
-                    if self.dev.load_rom_voice(part, index) {
-                        let mut st = self.dev.get_state();
-                        if part == 0 {
-                            let vname = st.voice_name(0);
-                            if !vname.is_empty() {
-                                st.set_perf_name(&vname);
-                                self.dev.set_state(&st);
-                            }
-                        }
-                        self.shared.publish_patch(st);
-                        sync_state = true;
-                    }
-                }
-                EngineCmd::LoadRomFseq(num) => {
-                    if self.dev.load_rom_fseq(num) {
-                        self.shared.publish_patch(self.dev.get_state());
-                        sync_state = true;
-                    }
-                }
-                EngineCmd::LoadSyx { data, pick, part } => {
-                    if self.dev.load_syx(&data, pick, part) {
-                        self.shared.publish_patch(self.dev.get_state());
-                        sync_state = true;
-                    }
-                }
-                EngineCmd::SetPolyphony(v) => self.dev.set_polyphony(v),
-                EngineCmd::SetFilterPoly32(on) => self.dev.set_filter_poly32(on),
-                EngineCmd::SetSpeed(s) => self.dev.set_speed(s),
-                EngineCmd::SetBend14(on) => self.dev.set_bend14(on),
-                EngineCmd::SetCutoffGlide(on) => self.dev.set_cutoff_glide(on),
-                EngineCmd::SetFxBypass(on) => {
-                    self.dev.set_fx_bypass(on);
-                    self.shared.fx_bypass.store(on, Ordering::Relaxed);
-                }
-                EngineCmd::AllNotesOff => {
-                    self.dev.all_notes_off();
-                    self.audition_held = None;
-                }
-                EngineCmd::Audition(on) => {
-                    self.shared.auditioning.store(on, Ordering::Relaxed);
-                    if on {
-                        self.audition_timer = 0;
-                        self.audition_step = 0;
-                    } else {
-                        if let Some(n) = self.audition_held.take() {
-                            self.dev.send_note_off(0, n);
-                        }
-                        self.dev.all_notes_off();
-                    }
                 }
             }
-        }
-        if sync_state {
-            self.refresh_telemetry(true);
         }
     }
 
@@ -389,6 +474,7 @@ impl Engine {
             return;
         }
         self.drain_commands();
+        self.publish_dump();
 
         // Optional built-in audition arpeggio (C4 - E4 - G4 - B4 - D5)
         if self.shared.auditioning.load(Ordering::Relaxed) {
@@ -439,11 +525,11 @@ impl Engine {
         self.telemetry_counter += n;
         if self.telemetry_counter >= 1024 {
             self.telemetry_counter = 0;
-            self.refresh_telemetry(false);
+            self.refresh_telemetry();
         }
     }
 
-    fn refresh_telemetry(&mut self, force_fseq: bool) {
+    fn refresh_telemetry(&mut self) {
         self.shared
             .active_voices
             .store(self.dev.active_voices(), Ordering::Relaxed);
@@ -464,19 +550,8 @@ impl Engine {
         t.op_wave_part = part;
         t.op_wave_idx = op;
 
-        let frames = self.dev.fseq_frames();
-        t.fseq_frames = frames;
+        t.fseq_frames = self.dev.fseq_frames();
         t.fseq_pos = self.dev.fseq_position();
         t.fseq_part = self.dev.fseq_part();
-        if force_fseq || t.fseq_preview.len() != (frames.clamp(0, 512) as usize) {
-            t.fseq_name = self.dev.fseq_name();
-            t.fseq_preview.clear();
-            let count = frames.clamp(0, 512) as usize;
-            for step in 0..count {
-                if let Some(f) = self.dev.fseq_frame(step as i32) {
-                    t.fseq_preview.push(f);
-                }
-            }
-        }
     }
 }

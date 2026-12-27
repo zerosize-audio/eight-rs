@@ -22,11 +22,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[cfg(target_os = "macos")]
+use eight_core::Fs1rState;
+#[cfg(target_os = "macos")]
 use eight_plugin::editor::Page;
 #[cfg(target_os = "macos")]
 use eight_plugin::editor::snapshot::SnapshotGui;
 #[cfg(target_os = "macos")]
-use eight_plugin::engine::{Engine, EngineCmd, Shared};
+use eight_plugin::engine::{Engine, Shared};
 #[cfg(target_os = "macos")]
 use eight_plugin::params::{EDITOR_SIZE, EightParams, fs1r_skin};
 #[cfg(target_os = "macos")]
@@ -358,7 +360,9 @@ fn main() {
 
     // Load Formant Pad (template 1) with an open bright filter and strike a full chord
     // so ANALYZER, OPS live meters/waveform, FILTER, and FX display vibrant real FSVR harmonics!
-    shared.push_cmd(EngineCmd::LoadTemplate(1));
+    let patch = Fs1rState::init_template(1);
+    shared.push_state(&patch);
+    shared.publish_patch(patch);
     engine.drain_commands();
     for &note in &[57u8, 64, 69, 73, 76] {
         engine.send_midi_direct(&[0x90, note, 118]);

@@ -20,6 +20,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Boxed `Fs1rState` inside `EngineCmd::SetState` (reducing command queue element size from ~2.9 KB to <= 64 bytes) and routed DAW FX-bypass automation directly on the audio thread without mutex locking.
 - Eliminated redundant scratch buffer copies in `Engine::process_block` and heap allocations in `decode_algorithm`.
 - Removed unused `rtrb` dependency from `eight-plugin`.
+- EPROM files, `.syx` files and bulk dumps are read and parsed off the audio thread. The engine gets a finished patch, or a second device with the EPROM already loaded, which cuts held notes once.
+- Knobs 1–4 (E1–E4 on HOME) now move EG attack, EG release, reverb send and pan in every Init patch. They had no destination before. At rest they leave the sound as it was.
+- CI uses a fixed Rust version, and the speed benchmark runs in a test binary of its own.
+
+### Fixed
+
+- The controller destination list was in the wrong order, so a controller set moved something other than its label said. Patches keep the number they were saved with, so the label of a set made earlier can change.
+- Importing an exported `.syx` file brings back the performance, all four voices and the Fseq, not just one of them.
+- Changing an effect type takes over the new type's defaults, so the saved project matches what you hear.
+- REVERT, the MODIFIED mark and Alt-click go back to the loaded patch again. Every whole-patch edit used to count as a load.
+- A selected or imported Fseq is saved with the project and plays again after a reload.
+- The host's knobs keep their effect after a patch load, and a MIDI program change shows up in the editor and in the saved project.
+- Import and EPROM messages report what happened. A 2 MB file that isn't an FS1R EPROM is refused, and `.mid` is no longer offered.
+- The Fseq display reads the frames in the right byte order.
+- The bypass switch on the FX page changes the host's parameter as well.
+- Renaming keeps spaces as you type and no longer cuts held notes. Turning a part off and on keeps its bank and channel.
+- TIME, DIFF and PAR 1 on the FX page no longer clear the upper part of a long value.
 
 ## [0.1.0] - 2026-12-27
 

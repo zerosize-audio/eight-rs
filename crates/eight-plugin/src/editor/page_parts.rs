@@ -38,12 +38,19 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 let prev_en = enabled;
                 ui.add(Capsule::new(&mut enabled, "PART ACTIVE"));
                 if enabled != prev_en {
-                    let s1 = ed.patch.set_part(p, 0x01, u8::from(enabled));
-                    let s2 = ed
-                        .patch
-                        .set_part(p, 0x04, if enabled { 0x10 } else { 0x7F });
-                    ed.send_sysex_and_persist(&s1);
-                    ed.send_sysex_and_persist(&s2);
+                    // Only the channel turns a part off, so it keeps its bank. Turned on again, it
+                    // gets the channel it was loaded with.
+                    let channel = match ed.reference.part(p, 0x04) {
+                        _ if !enabled => 0x7F,
+                        0x7F => 0x10,
+                        loaded => loaded,
+                    };
+                    if enabled && ed.patch.part(p, 0x01) == 0 {
+                        let syx = ed.patch.set_part(p, 0x01, 1);
+                        ed.send_sysex_and_persist(&syx);
+                    }
+                    let syx = ed.patch.set_part(p, 0x04, channel);
+                    ed.send_sysex_and_persist(&syx);
                 }
 
                 let mut flt_sw = ed.patch.part(p, 0x07) != 0;

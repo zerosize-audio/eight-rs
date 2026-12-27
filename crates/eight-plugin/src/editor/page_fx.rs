@@ -8,15 +8,15 @@ use std::sync::atomic::Ordering;
 
 use eight_core::FsvrDevice;
 use eight_core::sysex::{INSERTION_TYPES, REVERB_TYPES, VARIATION_TYPES};
+use nih_plug::prelude::ParamSetter;
 use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
 use zerosize_ui::{Capsule, DotGraph, KnobSize, Label, Switch, rule};
 
 use super::{EditorUi, KnobSpec, at, byte_knob, enum_stepper};
-use crate::engine::EngineCmd;
 
 const EQ_SHAPES: [&str; 2] = ["SHELF", "PEAK"];
 
-pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
+pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&ParamSetter<'_>>) {
     let x0 = content.left();
     let y0 = content.top();
 
@@ -32,7 +32,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
             let lbl = if active { "FX ACTIVE" } else { "FX BYPASSED" };
             ui.add(Capsule::new(&mut active, lbl));
             if active != prev {
-                ed.shared.push_cmd(EngineCmd::SetFxBypass(!active));
+                ed.set_fx_bypass(setter, !active);
             }
             zerosize_ui::note(ui, "YSS236 HOST · REVERB + VAR + INS + 3-BAND EQ");
         },
@@ -88,7 +88,11 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
         };
         if byte_knob(ui, &mut val, stored, &spec, salt) {
             let syx = match wide_base {
-                Some(base) => ed.patch.set_perf_fx_wide(base, u16::from(val)),
+                // The knob is the low seven bits. Keep the high ones, which some types use.
+                Some(base) => {
+                    let high = ed.patch.perf_fx_wide(base) & !0x7F;
+                    ed.patch.set_perf_fx_wide(base, high | u16::from(val))
+                }
                 None => ed.patch.set_perf_fx(idx, val),
             };
             ed.send_sysex_and_persist(&syx);
@@ -114,8 +118,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 &REVERB_TYPES,
                 col3 - 10.0,
             ) {
-                let syx = ed.patch.set_perf_fx(0x58, rtype as u8);
-                ed.send_sysex_and_persist(&syx);
+                ed.set_fx_type(0x58, rtype as u8);
             }
             ui.add_space(14.0);
             ui.horizontal(|ui| {
@@ -147,8 +150,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 &VARIATION_TYPES,
                 col3 - 10.0,
             ) {
-                let syx = ed.patch.set_perf_fx(0x5B, vtype as u8);
-                ed.send_sysex_and_persist(&syx);
+                ed.set_fx_type(0x5B, vtype as u8);
             }
             ui.add_space(14.0);
             ui.horizontal(|ui| {
@@ -180,8 +182,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 &INSERTION_TYPES,
                 col3 - 10.0,
             ) {
-                let syx = ed.patch.set_perf_fx(0x5F, itype as u8);
-                ed.send_sysex_and_persist(&syx);
+                ed.set_fx_type(0x5F, itype as u8);
             }
             ui.add_space(14.0);
             ui.horizontal(|ui| {

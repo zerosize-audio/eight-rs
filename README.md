@@ -34,7 +34,7 @@ Please don't share the image or put it in an issue.
 
 ![The PROGRAMS page](docs/media/programs.png)
 
-- **IMPORT .SYX** loads FS1R performances, voices and formant sequences, and DX7 voices.
+- **IMPORT .SYX** loads FS1R performances, voices and formant sequences, and DX7 voices. A file made with **EXPORT** comes back whole. From a bank, only the first patch loads, and the status line says how many more there are.
 - **EXPORT .SYX** writes the performance and its four voices as standard FS1R bulk dumps.
 - **NAME** renames the patch, and **REVERT** goes back to the one you loaded.
 

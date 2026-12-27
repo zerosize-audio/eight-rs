@@ -5,7 +5,7 @@
 **eight-rs** is an offline audio plugin (AUv2, CLAP, VST3):
 
 - **No network access:** The plugin makes no outbound or inbound network requests.
-- **Local file parsing:** The only untrusted inputs the plugin parses are user-selected `.bin`/`.rom`/`.zip` EPROM files, `.syx`/`.mid` SysEx patch files, and DAW-persisted plugin state chunks.
+- **Local file parsing:** The only untrusted inputs the plugin parses are user-selected `.bin`/`.rom`/`.zip` EPROM files, `.syx` SysEx patch files, and DAW-persisted plugin state chunks.
 - **Code signing:** Prebuilt macOS bundles built locally are ad-hoc signed rather than Apple-notarized.
 
 ## Supported Versions

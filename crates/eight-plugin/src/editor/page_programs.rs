@@ -11,7 +11,6 @@ use nih_plug_egui::egui::{Pos2, Rect, ScrollArea, Ui, vec2};
 use zerosize_ui::{Button, Columns, Field, Label, Segment, TableRow, note, rule, table_header};
 
 use super::{EditorUi, at};
-use crate::engine::EngineCmd;
 use crate::os_files;
 
 const SOURCES: [&str; 4] = ["INIT", "EPROM PERF", "EPROM VOICE", "EPROM FSEQ"];
@@ -33,7 +32,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 if ui.add(Button::new("IMPORT .SYX")).clicked() {
                     os_files::pick_file_async(
                         "Import FS1R / DX7 SysEx",
-                        &["syx", "mid"],
+                        &["syx"],
                         ed.syx_in_tx.clone(),
                     );
                 }
@@ -73,9 +72,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 ui.add(Label::caption("NAME"));
                 let r = ui.add(Field::editable(&mut ed.rename_buf).width(220.0));
                 if r.changed() {
-                    ed.patch.set_perf_name(&ed.rename_buf);
-                    ed.patch.set_voice_name(ed.active_part, &ed.rename_buf);
-                    ed.persist_and_push_full();
+                    ed.rename();
                 }
                 if !rom_ok && ed.prog_source > 0 {
                     ui.add_space(16.0);
@@ -160,7 +157,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                     }
                     1 => {
                         // 384 EPROM Performances with real names & categories read from the EPROM
-                        if let Some(cat) = ed.telemetry.eprom_catalog.clone() {
+                        if let Some(cat) = ed.catalog.clone() {
                             for entry in &cat.perfs {
                                 let bank_cat = format!("{} · {}", entry.slot, entry.category);
                                 if !q.is_empty()
@@ -177,10 +174,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                                     .marked(ed.selected_prog == entry.index)
                                     .show(ui);
                                 if ev.clicked {
-                                    ed.push_undo();
-                                    ed.selected_prog = entry.index;
-                                    ed.shared
-                                        .push_cmd(EngineCmd::LoadRomPerf(entry.index as i32));
+                                    ed.load_rom_performance(entry.index);
                                 }
                             }
                         }
@@ -188,7 +182,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                     2 => {
                         // 1,408 EPROM Voices (256 Native + 1,152 DX7) with real names & categories
                         let part_lbl = format!("PART {}", ed.active_part + 1);
-                        if let Some(cat) = ed.telemetry.eprom_catalog.clone() {
+                        if let Some(cat) = ed.catalog.clone() {
                             for entry in &cat.voices {
                                 let bank_cat = format!("{} · {}", entry.slot, entry.category);
                                 if !q.is_empty()
@@ -201,26 +195,20 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                                 let cells =
                                     [entry.name.as_str(), bank_cat.as_str(), part_lbl.as_str()];
                                 let ev = TableRow::new(&idx_s, &cells, cols).show(ui);
-                                if ev.clicked {
-                                    ed.push_undo();
-                                    ed.selected_prog = entry.index;
+                                if ev.clicked && ed.load_rom_voice(entry.index) {
                                     ed.status_msg = Some(format!(
                                         "LOADED {} ({}) -> PART {}",
                                         entry.name,
                                         entry.slot,
                                         ed.active_part + 1
                                     ));
-                                    ed.shared.push_cmd(EngineCmd::LoadRomVoice {
-                                        part: ed.active_part as i32,
-                                        index: entry.index as i32,
-                                    });
                                 }
                             }
                         }
                     }
                     _ => {
                         // 90 EPROM Formant Sequences with real 8-char names & frame counts
-                        if let Some(cat) = ed.telemetry.eprom_catalog.clone() {
+                        if let Some(cat) = ed.catalog.clone() {
                             for entry in &cat.fseqs {
                                 let bank_cat = format!("{} · {}", entry.slot, entry.category);
                                 if !q.is_empty()
@@ -234,9 +222,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                                     [entry.name.as_str(), bank_cat.as_str(), "PERFORMANCE FSEQ"];
                                 let ev = TableRow::new(&idx_s, &cells, cols).show(ui);
                                 if ev.clicked {
-                                    ed.push_undo();
-                                    ed.shared
-                                        .push_cmd(EngineCmd::LoadRomFseq(entry.index as i32));
+                                    ed.load_rom_fseq(entry.index);
                                 }
                             }
                         }

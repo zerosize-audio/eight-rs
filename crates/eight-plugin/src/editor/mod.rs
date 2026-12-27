@@ -16,10 +16,11 @@ pub mod page_setup;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use eight_core::Fs1rState;
+use eight_core::patch::EpromCatalog;
 use nih_plug::prelude::ParamSetter;
 use nih_plug_egui::egui::{
     self, Align2, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, vec2,
@@ -35,6 +36,7 @@ use crate::os_files::{self, UserSettings};
 use crate::params::EightParams;
 use crate::scale;
 use crate::value_entry;
+use crate::workbench::{self, Workbench};
 
 pub const TAB_NAMES: [&str; 9] = [
     "HOME", "PROGRAMS", "PARTS", "OPS", "FORMANT", "FILTER", "FX", "ANALYZER", "SETUP",
@@ -80,6 +82,11 @@ pub struct EditorUi {
     pub patch: Fs1rState,
     pub reference: Fs1rState,
     pub last_patch_rev: u64,
+    last_engine_rev: u64,
+    /// In a mutex only because the editor has to be `Sync`.
+    bench: Mutex<Option<Workbench>>,
+    /// The names in the loaded EPROM.
+    pub catalog: Option<Arc<EpromCatalog>>,
     pub undo_stack: VecDeque<Fs1rState>,
     pub active_part: usize,
     pub active_op: usize,
@@ -115,11 +122,8 @@ impl EditorUi {
         let patch = shared.snapshot_patch();
         let rename_buf = patch.perf_name();
         let last_patch_rev = shared.patch_rev.load(Ordering::Acquire);
-        let telemetry = shared
-            .telemetry
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let last_engine_rev = shared.engine_dump.rev();
+        let telemetry = shared.telemetry.lock().map(|g| *g).unwrap_or_default();
         let (eprom_tx, eprom_rx) = mpsc::channel();
         let (syx_in_tx, syx_in_rx) = mpsc::channel();
         let (syx_out_tx, syx_out_rx) = mpsc::channel();
@@ -133,6 +137,9 @@ impl EditorUi {
             reference: patch.clone(),
             patch,
             last_patch_rev,
+            last_engine_rev,
+            bench: Mutex::new(None),
+            catalog: None,
             undo_stack: VecDeque::with_capacity(32),
             active_part: 0,
             active_op: 0,
@@ -183,8 +190,7 @@ impl EditorUi {
 
     pub fn persist_and_push_full(&mut self) {
         self.params.store_patch(&self.patch);
-        self.shared
-            .push_cmd(EngineCmd::SetState(Box::new(self.patch.clone())));
+        self.shared.push_state(&self.patch);
     }
 
     pub fn send_sysex_and_persist(&self, syx: &[u8]) {
@@ -192,32 +198,196 @@ impl EditorUi {
         self.persist_patch();
     }
 
-    pub fn load_template(&mut self, idx: usize) {
+    /// Make `patch` the current one, and the one REVERT and the knobs' reset go back to.
+    fn take_loaded(&mut self, patch: Fs1rState) {
         self.push_undo();
-        let st = Fs1rState::init_template(idx);
-        self.patch = st.clone();
-        self.reference = st;
+        self.patch = patch;
+        self.reference = self.patch.clone();
         self.rename_buf = self.patch.perf_name();
+        self.persist_and_push_full();
+    }
+
+    fn bench(&mut self) -> &mut Workbench {
+        let bench = self.bench.get_mut().unwrap_or_else(PoisonError::into_inner);
+        bench.get_or_insert_with(|| {
+            let mut bench = Workbench::new();
+            if let Some(path) = &self.settings.eprom_path {
+                bench.load_rom(path);
+            }
+            bench
+        })
+    }
+
+    pub fn load_template(&mut self, idx: usize) {
         self.selected_prog = idx % Fs1rState::INIT_TEMPLATE_COUNT;
-        self.params.store_patch(&self.patch);
-        self.shared.push_cmd(EngineCmd::LoadTemplate(idx));
+        self.take_loaded(Fs1rState::init_template(idx));
+    }
+
+    pub fn load_rom_performance(&mut self, index: usize) {
+        let mut patch = self.patch.clone();
+        if self.bench().rom_performance(&mut patch, index) {
+            self.selected_prog = index;
+            self.take_loaded(patch);
+        }
+    }
+
+    /// Load an EPROM voice into the active part.
+    pub fn load_rom_voice(&mut self, index: usize) -> bool {
+        let part = self.active_part;
+        let mut patch = self.patch.clone();
+        let ok = self.bench().rom_voice(&mut patch, part, index);
+        if ok {
+            self.take_loaded(patch);
+        }
+        ok
+    }
+
+    pub fn load_rom_fseq(&mut self, number: usize) {
+        let mut patch = self.patch.clone();
+        if self.bench().rom_fseq(&mut patch, number) {
+            self.take_loaded(patch);
+        }
+    }
+
+    /// Change the preset Fseq as an edit: held notes go on, and REVERT brings the old one back.
+    pub fn pick_rom_fseq(&mut self, number: usize) {
+        let mut patch = self.patch.clone();
+        if !self.bench().rom_fseq(&mut patch, number) {
+            return;
+        }
+        self.patch = patch;
+        for idx in [0x15, 0x16, 0x17] {
+            let value = self.patch.perf_c(idx);
+            let syx = self.patch.set_perf_c(idx, value);
+            self.shared.send_sysex(&syx);
+        }
+        self.persist_patch();
+    }
+
+    /// Change an effect type. The engine sets the new type's parameters to its defaults, so the
+    /// patch takes those over too.
+    pub fn set_fx_type(&mut self, idx: usize, value: u8) {
+        let mut patch = self.patch.clone();
+        let syx = patch.clone().set_perf_fx(idx, value);
+        self.bench().param(&mut patch, &syx);
+        self.patch = patch;
+        self.send_sysex_and_persist(&syx);
+    }
+
+    /// Rename the performance and the active part's voice, without cutting held notes.
+    pub fn rename(&mut self) {
+        let old = self.patch.clone();
+        let part = self.active_part;
+        self.patch.set_perf_name(&self.rename_buf);
+        self.patch.set_voice_name(part, &self.rename_buf);
+        for i in 0..12 {
+            let c = self.patch.perf_c(i);
+            if c != old.perf_c(i) {
+                let syx = self.patch.set_perf_c(i, c);
+                self.shared.send_sysex(&syx);
+            }
+        }
+        for i in 0..10 {
+            let c = self.patch.voice(part, i);
+            if c != old.voice(part, i) {
+                let syx = self.patch.set_voice(part, i, c);
+                self.shared.send_sysex(&syx);
+            }
+        }
+        self.persist_patch();
+    }
+
+    pub fn set_fx_bypass(&self, setter: Option<&ParamSetter<'_>>, bypass: bool) {
+        if let Some(s) = setter {
+            s.begin_set_parameter(&self.params.fx_bypass);
+            s.set_parameter(&self.params.fx_bypass, bypass);
+            s.end_set_parameter(&self.params.fx_bypass);
+        }
+        self.shared.push_cmd(EngineCmd::SetFxBypass(bypass));
+    }
+
+    /// Load an EPROM image into a new device, off the audio thread, and have the engine take it.
+    pub fn load_eprom(&mut self, path: PathBuf) {
+        let Some(dev) = workbench::device_with_rom(
+            &path,
+            &self.settings,
+            &self.patch,
+            self.shared.fx_bypass.load(Ordering::Relaxed),
+            f64::from(self.shared.analyzer.sample_rate()),
+        ) else {
+            self.status_msg = Some(format!("CAN'T READ {}", path.display()));
+            return;
+        };
+        self.catalog = EpromCatalog::from_file(&path).map(Arc::new);
+        self.settings.eprom_path = Some(path);
+        os_files::save_settings(&self.settings);
+        self.bench = Mutex::new(None);
+        self.shared.rom_loaded.store(true, Ordering::Relaxed);
+        self.shared.push_cmd(EngineCmd::SwapDevice(dev));
+        self.status_msg = Some("EPROM LOADED".to_owned());
+    }
+
+    #[must_use]
+    pub fn rom_status(&self) -> &'static str {
+        if self.shared.rom_loaded.load(Ordering::Relaxed) {
+            "EPROM LOADED · 384 PERF · 1408 VOICES · 90 FSEQ"
+        } else if self.settings.eprom_path.is_some() {
+            "CAN'T READ THIS EPROM FILE"
+        } else {
+            "NO EPROM LOADED (ALGORITHMIC INIT MODE)"
+        }
+    }
+
+    pub fn import_syx(&mut self, name: &str, data: &[u8]) {
+        let part = self.active_part;
+        let mut patch = self.patch.clone();
+        self.status_msg = Some(match self.bench().import(&mut patch, data, part) {
+            Some(done) => {
+                self.take_loaded(patch);
+                if done.skipped > 0 {
+                    format!(
+                        "IMPORTED THE FIRST PATCH OF {name} ({} MORE IN THE FILE)",
+                        done.skipped
+                    )
+                } else {
+                    format!("IMPORTED {name}")
+                }
+            }
+            None => format!("NO FS1R OR DX7 PATCH IN {name}"),
+        });
     }
 
     pub fn poll_background(&mut self) {
-        // Sync state updates initiated by the engine (ROM loads, SysEx imports)
+        // A patch that didn't come from this editor: a project load, or a MIDI program change
         let rev = self.shared.patch_rev.load(Ordering::Acquire);
-        if rev != self.last_patch_rev {
-            self.last_patch_rev = rev;
-            let snap = self.shared.snapshot_patch();
-            self.patch = snap.clone();
-            self.reference = snap;
+        let engine_rev = self.shared.engine_dump.rev();
+        let outside = if engine_rev != self.last_engine_rev {
+            self.params.load_patch()
+        } else if rev != self.last_patch_rev {
+            Some(self.shared.snapshot_patch())
+        } else {
+            None
+        };
+        self.last_patch_rev = rev;
+        self.last_engine_rev = engine_rev;
+        if let Some(patch) = outside
+            && patch != self.patch
+        {
+            self.patch = patch;
+            self.reference = self.patch.clone();
             self.rename_buf = self.patch.perf_name();
-            self.params.store_patch(&self.patch);
+        }
+        if self.catalog.is_none()
+            && self.shared.rom_loaded.load(Ordering::Relaxed)
+            && let Some(path) = &self.settings.eprom_path
+        {
+            // An empty catalog, if the file is gone by now, so this runs once.
+            self.catalog = Some(Arc::new(EpromCatalog::from_file(path).unwrap_or_default()));
         }
 
         // Pull live telemetry
         if let Ok(t) = self.shared.telemetry.try_lock() {
-            self.telemetry = t.clone();
+            self.telemetry = *t;
         }
         self.shared
             .inspect_part
@@ -251,12 +421,7 @@ impl EditorUi {
             .unwrap_or_default();
         for path in eprom_paths {
             match os_files::resolve_eprom_path(&path) {
-                Ok(resolved) => {
-                    self.settings.eprom_path = Some(resolved.clone());
-                    os_files::save_settings(&self.settings);
-                    self.shared.push_cmd(EngineCmd::LoadRom(resolved));
-                    self.status_msg = Some("EPROM LOADED".to_owned());
-                }
+                Ok(resolved) => self.load_eprom(resolved),
                 Err(e) => {
                     self.status_msg = Some(e);
                 }
@@ -272,18 +437,8 @@ impl EditorUi {
         for path in syx_in_paths {
             match std::fs::read(&path) {
                 Ok(bytes) => {
-                    self.push_undo();
-                    self.shared.push_cmd(EngineCmd::LoadSyx {
-                        data: bytes,
-                        pick: 0,
-                        part: self.active_part as i32,
-                    });
-                    self.status_msg = Some(format!(
-                        "IMPORTED {}",
-                        path.file_name()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_default()
-                    ));
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    self.import_syx(&name, &bytes);
                 }
                 Err(e) => {
                     self.status_msg = Some(format!("READ ERROR: {e}"));
@@ -382,13 +537,7 @@ impl EditorUi {
                     self.load_template(0);
                 }
                 if fx_on != prev_fx {
-                    let bypass = !fx_on;
-                    if let Some(s) = setter {
-                        s.begin_set_parameter(&self.params.fx_bypass);
-                        s.set_parameter(&self.params.fx_bypass, bypass);
-                        s.end_set_parameter(&self.params.fx_bypass);
-                    }
-                    self.shared.push_cmd(EngineCmd::SetFxBypass(bypass));
+                    self.set_fx_bypass(setter, !fx_on);
                 }
                 if audition != prev_aud {
                     self.shared.push_cmd(EngineCmd::Audition(audition));
@@ -403,7 +552,7 @@ impl EditorUi {
                     Page::Ops => page_ops::show(self, ui, content),
                     Page::Formant => page_formant::show(self, ui, content),
                     Page::Filter => page_filter::show(self, ui, content),
-                    Page::Fx => page_fx::show(self, ui, content),
+                    Page::Fx => page_fx::show(self, ui, content, setter),
                     Page::Analyzer => {
                         self.analyzer.show(ui, plate, &self.shared.analyzer);
                     }
@@ -659,7 +808,8 @@ pub fn next_rand(seed: &mut u64) -> u64 {
     x
 }
 
-/// Helper to render a DAW-bound `IntParam` as a `zerosize_ui::Knob` and mirror edits to FSVR CC.
+/// Helper to render a DAW-bound `IntParam` as a `zerosize_ui::Knob`. The engine gets the value from
+/// the parameter.
 pub fn daw_knob(
     ui: &mut Ui,
     param: &nih_plug::prelude::IntParam,
@@ -667,7 +817,7 @@ pub fn daw_knob(
     slot: &str,
     label: &str,
     size: KnobSize,
-) -> Option<i32> {
+) {
     let mut v = param.value();
     let resp = ui.add(
         Knob::new(&mut v, 0..=127)
@@ -698,5 +848,4 @@ pub fn daw_knob(
             s.end_set_parameter(param);
         }
     }
-    resp.changed().then_some(v)
 }
