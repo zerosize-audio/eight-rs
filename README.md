@@ -10,6 +10,15 @@ It plays right away with eight Init patches of its own. Load a dump of the FS1R'
 
 ## Install
 
+The easiest way is the [Zerosize Audio manager](https://github.com/zerosize-audio/manager), which installs and updates eight-rs on macOS, Windows and Linux:
+
+1. Download the manager from its [latest release](https://github.com/zerosize-audio/manager/releases/latest) and open it. It isn't signed, so your system may warn you the first time; the manager's [README](https://github.com/zerosize-audio/manager#install) explains how to get past that.
+2. Find eight-rs in the list and press **INSTALL**.
+
+The manager puts the plugins in the folders below and shows when an update is out. Windows asks for permission at each install, because those folders are shared by all users.
+
+### By hand
+
 Download the zip for your system from the [latest release](https://github.com/zerosize-audio/eight-rs/releases/latest), or [build the plugins yourself](#building). Follow `INSTALL.txt` in the zip, and copy the format your DAW uses:
 
 | System | Put the plugins in |
