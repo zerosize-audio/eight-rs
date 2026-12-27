@@ -27,6 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Every patch played 40 semitones and 64 cents low, because the master tuning was written with the wrong zero points. Projects and `.syx` files saved before this are corrected when they load.
+- Silk Choir was about 20 dB quieter than the other Init patches: its formants sat near 0 Hz. They are now those of an "ah".
 - The controller destination list was in the wrong order, so a controller set moved something other than its label said. Patches keep the number they were saved with, so the label of a set made earlier can change.
 - Importing an exported `.syx` file brings back the performance, all four voices and the Fseq, not just one of them.
 - Changing an effect type takes over the new type's defaults, so the saved project matches what you hear.
