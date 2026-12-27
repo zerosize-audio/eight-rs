@@ -10,7 +10,7 @@ It plays right away with eight Init patches of its own. Load a dump of the FS1R'
 
 ## Install
 
-There is no release yet, so for now you [build the plugins yourself](#building). Then copy the format your DAW uses:
+Download the zip for your system from the [releases page](https://github.com/zerosize-audio/eight-rs/releases), or [build the plugins yourself](#building). 0.1.0 is a pre-release, so expect some rough edges. Follow `INSTALL.txt` in the zip, and copy the format your DAW uses:
 
 | System | Put the plugins in |
 | --- | --- |
@@ -99,7 +99,7 @@ sudo apt install libgl-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-i
 
 If you pass a build on to someone else, run `python3 scripts/third_party_licenses.py` and include the `target/licenses` folder it writes.
 
-To release, set the version in `Cargo.toml` and push notes for it in `docs/releases/<version>.md` to `main`. GitHub then builds all three systems, tags the commit and publishes the release. A version with a suffix, such as `0.2.0-beta.1`, becomes a pre-release. Notes named `<version>.draft.md` release nothing.
+To release, set the version in `Cargo.toml` and push notes for it in `docs/releases/<version>.md` to `main`. GitHub then builds all three systems, tags the commit and publishes the release. A version with a suffix, such as `0.2.0-beta.1`, becomes a pre-release, and so does 0.1.0. Notes named `<version>.draft.md` release nothing.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks to run before a pull request, and [SECURITY.md](SECURITY.md) says how to report a vulnerability.
 
