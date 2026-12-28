@@ -43,7 +43,8 @@ Please don't put the image in an issue here.
 
 ![The PROGRAMS page](docs/media/programs.png)
 
-- **IMPORT .SYX** loads FS1R performances, voices and formant sequences, and DX7 voices. A file made with **EXPORT** comes back whole. From a bank, only the first patch loads, and the status line says how many more there are.
+- **IMPORT .SYX** loads FS1R performances, voices and formant sequences, DX7 voices and 32-voice banks, and DX7II and TX802 performances. A file with several patches loads the first one and lists them all under **.SYX FILE** on the **BANK** bar; click one to load it. A file made with **EXPORT** comes back whole.
+- A performance from a bank can use voices that aren't in the file. Load your EPROM for the preset ones; the status line says if something is missing.
 - **EXPORT .SYX** writes the performance and its four voices as standard FS1R bulk dumps.
 - **NAME** renames the patch, and **REVERT** goes back to the one you loaded.
 

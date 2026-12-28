@@ -8,20 +8,19 @@
 
 use std::path::Path;
 
-use eight_core::{Fs1rState, FsvrDevice};
+use eight_core::patch_file::{FileEntry, FileItem, FilePerformance};
+use eight_core::{Fs1rState, FsvrDevice, PatchFile};
 
 use crate::os_files::UserSettings;
 
 /// Length of an Fseq with the fewest frames: a 32-byte header and 128 frames of 50 bytes.
 const SHORT_FSEQ_LEN: usize = 32 + 128 * 50;
 
-/// What a `.syx` file had in it.
+/// A patch loaded from a `.syx` file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Imported {
-    /// Messages that were loaded.
-    pub loaded: usize,
-    /// Further patches in the file that were left alone, as in a bank.
-    pub skipped: usize,
+pub struct Loaded {
+    /// It is a performance whose voices or Fseq are neither in the file nor in a loaded EPROM.
+    pub incomplete: bool,
 }
 
 pub struct Workbench {
@@ -89,12 +88,7 @@ impl Workbench {
         if !self.apply(patch, |dev| dev.load_rom_voice(part as i32, index as i32)) {
             return false;
         }
-        if part == 0 {
-            let name = patch.voice_name(0);
-            if !name.is_empty() {
-                patch.set_perf_name(&name);
-            }
-        }
+        name_after_voice(patch, part);
         true
     }
 
@@ -120,107 +114,135 @@ impl Workbench {
         true
     }
 
-    /// Load a `.syx` file. A dump of the edit buffer (a performance, its voices and its Fseq) loads
-    /// whole. From a bank, only the first patch loads: a voice goes to `part`.
-    pub fn import(&mut self, patch: &mut Fs1rState, data: &[u8], part: usize) -> Option<Imported> {
-        let messages = split_sysex(data);
-        let mut chosen: Vec<&[u8]> = Vec::new();
-        let mut skipped = 0;
-        let has_edit_buffer = messages.iter().any(|m| slot(m) == Slot::Edit);
-        for (i, message) in messages.iter().enumerate() {
-            let wanted = match slot(message) {
-                Slot::None => continue,
-                Slot::Edit => !chosen.iter().any(|c| c[6] == message[6]),
-                Slot::Bank | Slot::Dx7 => !has_edit_buffer && chosen.is_empty(),
-            };
-            if !wanted {
-                skipped += 1;
-                continue;
+    /// Load one patch of a `.syx` file. A voice goes to `part`.
+    pub fn file_entry(
+        &mut self,
+        patch: &mut Fs1rState,
+        file: &PatchFile,
+        entry: FileEntry,
+        part: usize,
+    ) -> Option<Loaded> {
+        match entry {
+            FileEntry::Performance(i) => self.file_performance(patch, file, &file.performances[i]),
+            FileEntry::Voice(i) => {
+                if !self.apply(patch, |dev| load_voice(dev, &file.voices[i], part)) {
+                    return None;
+                }
+                name_after_voice(patch, part);
+                Some(Loaded { incomplete: false })
             }
-            // A DX7 voice's extra parameters come in a message just before it.
-            if slot(message) == Slot::Dx7
-                && let Some(extra) = i.checked_sub(1).map(|k| messages[k])
-                && extra.get(3..6) == Some(&[0x05, 0x00, 0x31])
-            {
-                chosen.push(extra);
+            FileEntry::Fseq(i) => {
+                if !self.apply(patch, |dev| load_fseq(dev, &file.fseqs[i], true)) {
+                    return None;
+                }
+                // The engine plays a loaded Fseq on part 1 if no part has one, but a saved patch
+                // goes by these bytes: the part, and the bank that says the Fseq is the patch's own.
+                if patch.fseq_part().is_none() {
+                    patch.set_perf_c(0x15, 1);
+                }
+                patch.set_perf_c(0x16, 0);
+                Some(Loaded { incomplete: false })
             }
-            chosen.push(message);
         }
-        // A performance names the voices of its parts, so it goes in before the voices do.
-        chosen.sort_by_key(|m| !(m[3] == 0x5E && matches!(m[6], 0x10 | 0x11)));
+    }
 
-        let is_fseq = |m: &[u8]| m[3] == 0x5E && matches!(m[6], 0x60 | 0x61 | 0x70);
-        let has_performance = chosen
-            .iter()
-            .any(|m| m[3] == 0x5E && matches!(m[6], 0x10 | 0x11));
-        let mut loaded = 0;
-        let mut lone_fseq = false;
-        let ok = self.apply(patch, |dev| {
-            for message in &chosen {
-                if dev.load_syx(message, 0, part as i32) {
-                    loaded += 1;
-                    if is_fseq(message) && !has_performance {
-                        // Sent as the current Fseq, it also brings its own loop and pitch settings.
-                        let mut current = message.to_vec();
-                        current[6] = 0x60;
-                        dev.send_midi(&current);
-                        lone_fseq = true;
-                    }
+    fn file_performance(
+        &mut self,
+        patch: &mut Fs1rState,
+        file: &PatchFile,
+        perf: &FilePerformance,
+    ) -> Option<Loaded> {
+        let rom = self.rom_loaded();
+        let mut incomplete = false;
+        // The last patch's Fseq isn't this one's.
+        let mut next = patch.clone();
+        next.fseq_raw = None;
+        let ok = self.apply(&mut next, |dev| {
+            if !load_all(dev, &perf.item, 0) {
+                return false;
+            }
+            // The performance as it now is, to see which voices it names.
+            let named = dev.get_state();
+            for (part, own) in perf.part_voices.iter().enumerate() {
+                let (bank, number) = (named.part(part, 0x01), named.part(part, 0x02));
+                let voice = own.or_else(|| {
+                    let place = Some(usize::from(number));
+                    (bank == INTERNAL)
+                        .then(|| file.voices.iter().position(|v| is_internal(v, 0x51, place)))
+                        .flatten()
+                });
+                let off = bank == 0 || named.part(part, 0x04) == CHANNEL_OFF;
+                match voice {
+                    Some(i) => incomplete |= !load_voice(dev, &file.voices[i], part),
+                    None => incomplete |= !off && (bank == INTERNAL || !rom),
                 }
             }
-            loaded > 0
+            let own_fseq = named.perf_c(0x16) & 1 == 0;
+            let place = Some(usize::from(named.perf_c(0x17)));
+            let fseq = perf.fseq.or_else(|| {
+                (own_fseq && named.fseq_part().is_some())
+                    .then(|| file.fseqs.iter().position(|f| is_internal(f, 0x61, place)))
+                    .flatten()
+            });
+            match fseq {
+                Some(i) => incomplete |= !load_fseq(dev, &file.fseqs[i], false),
+                None => incomplete |= named.fseq_part().is_some() && (own_fseq || !rom),
+            }
+            true
         });
         if !ok {
             return None;
         }
-        if lone_fseq {
-            // The engine plays a loaded Fseq on part 1 if no part has one, but a saved patch goes
-            // by these bytes: the part, and the bank that says the Fseq is the patch's own.
-            if patch.fseq_part().is_none() {
-                patch.set_perf_c(0x15, 1);
-            }
-            patch.set_perf_c(0x16, 0);
-        }
-        Some(Imported { loaded, skipped })
+        *patch = next;
+        Some(Loaded { incomplete })
     }
 }
 
-/// Where a bulk dump goes on the FS1R.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Slot {
-    /// The edit buffer: the current performance, a part's voice or the current Fseq.
-    Edit,
-    /// A numbered place in an internal bank.
-    Bank,
-    Dx7,
-    /// Not a patch.
-    None,
+/// The part's bank byte for the internal voices, and its channel byte for a part that is off.
+const INTERNAL: u8 = 1;
+const CHANNEL_OFF: u8 = 0x7F;
+
+/// A bulk dump of place `number` in the internal bank at `address`.
+fn is_internal(item: &FileItem, address: u8, number: Option<usize>) -> bool {
+    item.address == address && item.number == number
 }
 
-fn slot(message: &[u8]) -> Slot {
-    if message.len() < 12 || message[1] != 0x43 || message[2] & 0xF0 != 0 {
-        return Slot::None;
-    }
-    match (message[3], message[4], message[5], message[6]) {
-        (0x5E, _, _, 0x10 | 0x40..=0x43 | 0x60) => Slot::Edit,
-        (0x5E, _, _, 0x11 | 0x51 | 0x61 | 0x70) => Slot::Bank,
-        (0x00, 0x01, 0x1B, _) => Slot::Dx7,
-        _ => Slot::None,
-    }
+fn load_all(dev: &mut FsvrDevice, item: &FileItem, part: usize) -> bool {
+    // A DX voice's extra parameters come in a message of their own, which by itself loads nothing.
+    item.messages
+        .iter()
+        .any(|m| dev.load_syx(m, 0, part as i32))
 }
 
-fn split_sysex(data: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    let mut rest = data;
-    while let Some(start) = rest.iter().position(|&b| b == 0xF0) {
-        rest = &rest[start..];
-        let Some(end) = rest.iter().position(|&b| b == 0xF7) else {
-            break;
-        };
-        out.push(&rest[..=end]);
-        rest = &rest[end + 1..];
+fn load_voice(dev: &mut FsvrDevice, voice: &FileItem, part: usize) -> bool {
+    if voice.address == 0 {
+        return load_all(dev, voice, part);
     }
-    out
+    // A dump of a part's voice names that part. As one of the internal bank, it goes where it's told.
+    let mut voice = voice.clone();
+    voice.messages[0][6] = 0x51;
+    load_all(dev, &voice, part)
+}
+
+/// `with_settings` also takes over the Fseq's own loop and pitch settings, as for the current Fseq.
+fn load_fseq(dev: &mut FsvrDevice, fseq: &FileItem, with_settings: bool) -> bool {
+    if !load_all(dev, fseq, 0) {
+        return false;
+    }
+    if with_settings {
+        let mut current = fseq.messages[0].clone();
+        current[6] = 0x60;
+        dev.send_midi(&current);
+    }
+    true
+}
+
+/// A voice on part 1 gives the performance its name.
+fn name_after_voice(patch: &mut Fs1rState, part: usize) {
+    let name = patch.voice_name(0);
+    if part == 0 && !name.is_empty() {
+        patch.set_perf_name(&name);
+    }
 }
 
 /// A device ready to take over from the one that is playing, with the EPROM image loaded.

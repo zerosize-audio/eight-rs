@@ -11,6 +11,26 @@ pub struct FsvrDeviceRaw {
     _private: [u8; 0],
 }
 
+#[repr(C)]
+pub struct FsvrBankRaw {
+    _private: [u8; 0],
+}
+
+/// One patch of a file, as `FsvrItem` in `cpp/fsvr_c_api.h`.
+#[repr(C)]
+pub struct FsvrItem {
+    pub name: *const c_char,
+    pub syx: *const u8,
+    pub syx_len: usize,
+    pub category: c_int,
+    pub address: c_int,
+    pub number: c_int,
+    pub slot: c_int,
+    pub for_voice: c_int,
+    pub part_voice: [c_int; 4],
+    pub fseq: c_int,
+}
+
 unsafe extern "C" {
     pub fn fsvr_create() -> *mut FsvrDeviceRaw;
     pub fn fsvr_destroy(dev: *mut FsvrDeviceRaw);
@@ -90,6 +110,16 @@ unsafe extern "C" {
         bands: c_int,
         db: *mut f64,
         ms_out: *mut f64,
+    ) -> c_int;
+
+    pub fn fsvr_bank_read(data: *const u8, len: usize) -> *mut FsvrBankRaw;
+    pub fn fsvr_bank_destroy(bank: *mut FsvrBankRaw);
+    pub fn fsvr_bank_count(bank: *const FsvrBankRaw, kind: c_int) -> usize;
+    pub fn fsvr_bank_item(
+        bank: *const FsvrBankRaw,
+        kind: c_int,
+        index: usize,
+        out: *mut FsvrItem,
     ) -> c_int;
 
     pub fn fsvr_simd() -> *const c_char;

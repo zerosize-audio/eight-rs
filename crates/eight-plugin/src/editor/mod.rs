@@ -19,8 +19,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use eight_core::Fs1rState;
 use eight_core::patch::EpromCatalog;
+use eight_core::{Fs1rState, PatchFile};
 use nih_plug::prelude::ParamSetter;
 use nih_plug_egui::egui::{
     self, Align2, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, vec2,
@@ -73,6 +73,14 @@ impl Page {
     }
 }
 
+/// The last imported `.syx` file.
+pub struct OpenFile {
+    pub name: String,
+    pub patches: PatchFile,
+    /// The entry loaded last, until something else is.
+    pub loaded: Option<usize>,
+}
+
 pub struct EditorUi {
     pub shared: Arc<Shared>,
     pub params: Arc<EightParams>,
@@ -87,6 +95,7 @@ pub struct EditorUi {
     bench: Mutex<Option<Workbench>>,
     /// The names in the loaded EPROM.
     pub catalog: Option<Arc<EpromCatalog>>,
+    pub file: Option<OpenFile>,
     pub undo_stack: VecDeque<Fs1rState>,
     pub active_part: usize,
     pub active_op: usize,
@@ -140,6 +149,7 @@ impl EditorUi {
             last_engine_rev,
             bench: Mutex::new(None),
             catalog: None,
+            file: None,
             undo_stack: VecDeque::with_capacity(32),
             active_part: 0,
             active_op: 0,
@@ -201,6 +211,9 @@ impl EditorUi {
     /// Make `patch` the current one, and the one REVERT and the knobs' reset go back to.
     fn take_loaded(&mut self, patch: Fs1rState) {
         self.push_undo();
+        if let Some(file) = &mut self.file {
+            file.loaded = None;
+        }
         self.patch = patch;
         self.reference = self.patch.clone();
         self.rename_buf = self.patch.perf_name();
@@ -338,23 +351,57 @@ impl EditorUi {
         }
     }
 
+    /// Open a `.syx` file and load its first patch. A file with more of them is listed in PROGRAMS.
     pub fn import_syx(&mut self, name: &str, data: &[u8]) {
+        let patches = PatchFile::read(data);
+        let count = patches.entries.len();
+        let file = OpenFile {
+            name: name.to_owned(),
+            patches,
+            loaded: None,
+        };
+        let before = self.file.replace(file);
+        if count == 0 || !self.load_file_entry(0) {
+            self.file = before;
+            self.status_msg = Some(format!("NO FS1R OR DX7 PATCH IN {name}"));
+            return;
+        }
+        if count > 1 {
+            self.prog_source = page_programs::FILE_SOURCE;
+            self.prog_search.clear();
+        }
+    }
+
+    /// Load a patch of the open `.syx` file, a voice into the active part.
+    pub fn load_file_entry(&mut self, index: usize) -> bool {
+        let Some(file) = self.file.take() else {
+            return false;
+        };
         let part = self.active_part;
         let mut patch = self.patch.clone();
-        self.status_msg = Some(match self.bench().import(&mut patch, data, part) {
-            Some(done) => {
-                self.take_loaded(patch);
-                if done.skipped > 0 {
-                    format!(
-                        "IMPORTED THE FIRST PATCH OF {name} ({} MORE IN THE FILE)",
-                        done.skipped
-                    )
-                } else {
-                    format!("IMPORTED {name}")
-                }
-            }
-            None => format!("NO FS1R OR DX7 PATCH IN {name}"),
-        });
+        let entry = file.patches.entries.get(index).copied();
+        let done = entry.and_then(|e| self.bench().file_entry(&mut patch, &file.patches, e, part));
+        if let (Some(entry), Some(done)) = (entry, done) {
+            self.take_loaded(patch);
+            let name = &file.patches.item(entry).name;
+            let place = match file.patches.entries.len() {
+                1 => format!("LOADED {name} FROM {}", file.name),
+                count => format!("LOADED {name} ({} OF {count} IN {})", index + 1, file.name),
+            };
+            self.status_msg = Some(if done.incomplete {
+                format!("{place} · SOME OF ITS VOICES OR ITS FSEQ AREN'T IN THE FILE OR AN EPROM")
+            } else {
+                place
+            });
+            self.file = Some(OpenFile {
+                loaded: Some(index),
+                ..file
+            });
+            return true;
+        }
+        self.status_msg = Some(format!("CAN'T LOAD PATCH {} OF {}", index + 1, file.name));
+        self.file = Some(file);
+        false
     }
 
     pub fn poll_background(&mut self) {

@@ -7,12 +7,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eight_core::patch::EpromCatalog;
+use eight_core::patch_file::FileEntry;
 use eight_core::sysex::{CTRL_DESTS, bulk_dump};
-use eight_core::{Fs1rState, FsvrDevice};
+use eight_core::{Fs1rState, FsvrDevice, PatchFile};
 use eight_plugin::editor::EditorUi;
 use eight_plugin::engine::{Engine, Shared};
 use eight_plugin::params::EightParams;
-use eight_plugin::workbench::{Imported, Workbench};
+use eight_plugin::workbench::{Loaded, Workbench};
 
 struct Rig {
     ed: EditorUi,
@@ -115,43 +116,235 @@ impl Drop for RomFile {
     }
 }
 
+/// Load patch `index` of a file into `patch`, a voice into `part`.
+fn load(patch: &mut Fs1rState, data: &[u8], index: usize, part: usize) -> Option<Loaded> {
+    let file = PatchFile::read(data);
+    Workbench::new().file_entry(patch, &file, file.entries[index], part)
+}
+
+const COMPLETE: Option<Loaded> = Some(Loaded { incomplete: false });
+const INCOMPLETE: Option<Loaded> = Some(Loaded { incomplete: true });
+
+/// A DX7 bank of 32 voices, named `DX 01` to `DX 32`, with their numbers as output levels.
+fn dx7_bank() -> Vec<u8> {
+    let mut data = Vec::new();
+    for v in 1..=32u8 {
+        let mut record = [0u8; 128];
+        for op in 0..6 {
+            let op = &mut record[op * 17..][..17];
+            op[..8].copy_from_slice(&[99, 99, 99, 99, 99, 99, 99, 0]);
+            op[14] = 60 + v; // output level
+            op[15] = 1 << 1; // coarse 1
+        }
+        record[102..110].copy_from_slice(&[99, 99, 99, 99, 50, 50, 50, 50]);
+        record[110] = 31; // algorithm 32: six carriers
+        record[117] = 24; // transpose
+        record[118..].copy_from_slice(format!("DX {v:02}     ").as_bytes());
+        data.extend(record);
+    }
+    let sum = data.iter().fold(0u8, |s, b| s.wrapping_add(*b));
+    let mut out = vec![0xF0, 0x43, 0, 9, 0x20, 0];
+    out.extend(data);
+    out.extend([sum.wrapping_neg() & 0x7F, 0xF7]);
+    out
+}
+
 #[test]
 fn export_and_import_bring_the_whole_patch_back() {
     for idx in 0..Fs1rState::INIT_TEMPLATE_COUNT {
         let mut patch = Fs1rState::init_template(idx);
         patch.set_voice_name(3, "Fourth");
         patch.fseq_raw = Some(fseq("MINE    "));
+        let data = patch.to_sysex_stream();
+        assert_eq!(PatchFile::read(&data).entries, [FileEntry::Performance(0)]);
         let mut got = Fs1rState::init_template(idx + 1);
-        let done = Workbench::new().import(&mut got, &patch.to_sysex_stream(), 0);
-        assert_eq!(
-            done,
-            Some(Imported {
-                loaded: 6,
-                skipped: 0
-            })
-        );
+        assert_eq!(load(&mut got, &data, 0, 0), COMPLETE);
         assert_eq!(got, patch, "{}", Fs1rState::init_template_name(idx));
     }
 }
 
 #[test]
-fn import_takes_the_first_voice_of_a_bank_and_says_so() {
-    let voices = [2, 3, 4].map(Fs1rState::init_template);
-    let bank: Vec<u8> = (0u8..)
-        .zip(&voices)
-        .flat_map(|(i, v)| bulk_dump(0x51, 0, i, &v.voices[0]))
-        .collect();
-    let mut patch = Fs1rState::init_template(0);
-    let done = Workbench::new().import(&mut patch, &bank, 1);
+fn the_edit_buffer_loads_whole_with_its_voices_first() {
+    let mut patch = Fs1rState::init_template(3);
+    patch.set_voice_name(2, "Third");
+    let mut data = Vec::new();
+    for (part, voice) in (0x40..).zip(&patch.voices) {
+        data.extend(bulk_dump(part, 0, 0, voice));
+    }
+    data.extend(bulk_dump(0x10, 0, 0, &patch.perf));
+    assert_eq!(PatchFile::read(&data).entries, [FileEntry::Performance(0)]);
+    let mut got = Fs1rState::init_template(1);
+    assert!(load(&mut got, &data, 0, 0).is_some());
+    assert_eq!((got.perf, got.voices), (patch.perf, patch.voices));
+}
+
+#[test]
+fn every_voice_of_a_bank_goes_into_the_active_part() {
+    let voices = [2, 3, 4].map(|i| {
+        let mut patch = Fs1rState::init_template(i);
+        patch.set_voice_name(0, &format!("Voice {i}"));
+        patch.voices[0]
+    });
+    // From the internal bank, and as the edit buffer's voice of part 1.
+    for address in [0x51, 0x40] {
+        let bank: Vec<u8> = (0u8..)
+            .zip(&voices)
+            .flat_map(|(i, v)| bulk_dump(address, 0, i, v))
+            .collect();
+        let mut rig = Rig::new();
+        rig.ed.active_part = 1;
+        let first_part = rig.ed.patch.voices[0];
+        rig.ed.import_syx("bank.syx", &bank);
+        assert_eq!(rig.ed.patch.voices[1], voices[0], "the first one loads");
+        assert_eq!(
+            rig.ed.status_msg.as_deref(),
+            Some("LOADED Voice 2 (1 OF 3 IN bank.syx)")
+        );
+        for i in [2, 1, 0] {
+            assert!(rig.ed.load_file_entry(i));
+            rig.settle();
+            rig.assert_in_sync();
+            assert_eq!(rig.ed.patch.voices[1], voices[i]);
+            assert_eq!(rig.ed.patch.voices[0], first_part);
+            assert_eq!(rig.ed.file.as_ref().unwrap().loaded, Some(i));
+        }
+        assert!(!rig.ed.load_file_entry(3));
+        rig.ed.undo();
+        assert_eq!(rig.ed.patch.voices[1], voices[1]);
+    }
+}
+
+#[test]
+fn a_dx7_bank_has_32_voices_that_sound() {
+    let bank = dx7_bank();
+    let mut damaged = bank.clone();
+    let end = damaged.len() - 2;
+    damaged[end] ^= 0x11; // the checksum
+    // Whole, with a bad checksum, and as bare data.
+    for data in [&bank[..], &damaged, &bank[6..end]] {
+        let file = PatchFile::read(data);
+        assert_eq!(file.entries.len(), 32);
+        assert_eq!(file.item(file.entries[31]).name, "DX 32");
+        assert_eq!(file.item(file.entries[31]).number, Some(31));
+    }
+    let mut rig = Rig::new();
+    rig.ed.import_syx("rom1a.syx", &bank);
+    let mut seen = Vec::new();
+    for i in 0..32 {
+        assert!(rig.ed.load_file_entry(i));
+        rig.settle();
+        rig.assert_in_sync();
+        let patch = &rig.ed.patch;
+        let name = format!("DX {:02}", i + 1);
+        assert_eq!(
+            (patch.voice_name(0), patch.perf_name()),
+            (name.clone(), name)
+        );
+        assert!(!seen.contains(&patch.voices[0]), "voice {i} is its own");
+        seen.push(patch.voices[0]);
+    }
+    let mut dev = FsvrDevice::new();
+    dev.set_state(&rig.ed.patch);
+    assert!(play(&mut dev).iter().any(|s| s.abs() > 0.01));
+}
+
+#[test]
+fn a_dx7ii_performance_plays_its_voices_from_the_bank() {
+    let mut record = [0u8; 51];
+    record[0] = 1; // dual
+    record[1] = 4; // voice A
+    record[2] = 9; // voice B
+    (record[13], record[14]) = (24, 24); // no note shift
+    (record[15], record[16]) = (50, 99); // balance and volume
+    record[31..].copy_from_slice(b"STACKED             ");
+    let body = [&b"LM  8973PE"[..], &record].concat();
+    let sum = body.iter().fold(0u8, |s, b| s.wrapping_add(*b));
+    let mut data = dx7_bank();
+    data.extend([0xF0, 0x43, 0, 0x7E, 0, body.len() as u8]);
+    data.extend(&body);
+    data.extend([sum.wrapping_neg() & 0x7F, 0xF7]);
+
+    let file = PatchFile::read(&data);
+    assert_eq!(file.entries.len(), 33, "the performance and all 32 voices");
+    let mut patch = Fs1rState::init_template(1);
+    assert_eq!(load(&mut patch, &data, 0, 0), COMPLETE);
+    assert_eq!(patch.perf_name(), "STACKED");
+    assert_eq!([0, 1].map(|p| patch.voice_name(p)), ["DX 05", "DX 10"]);
+}
+
+#[test]
+fn a_performance_of_a_bank_finds_its_voices_and_fseq_in_the_file() {
+    let voices = [5, 6].map(|i| Fs1rState::init_template(i).voices[0]);
+    let mut perfs = [0, 1].map(Fs1rState::init_template);
+    for (i, perf) in (0u8..).zip(&mut perfs) {
+        for part in 0..4 {
+            perf.set_part(part, 0x01, 0);
+        }
+        perf.set_part(2, 0x01, 1); // internal
+        perf.set_part(2, 0x02, 40 + i);
+        perf.set_part(2, 0x04, 0x10);
+        perf.set_perf_name(&format!("Perf {i}"));
+    }
+    perfs[1].set_perf_c(0x15, 1);
+    perfs[1].set_perf_c(0x16, 0);
+    perfs[1].set_perf_c(0x17, 3);
+    let data = [
+        bulk_dump(0x11, 0, 0, &perfs[0].perf),
+        bulk_dump(0x11, 0, 1, &perfs[1].perf),
+        bulk_dump(0x51, 0, 41, &voices[1]),
+        bulk_dump(0x51, 0, 40, &voices[0]),
+        bulk_dump(0x61, 0, 3, &fseq("SPEAKS  ")),
+    ]
+    .concat();
+    let file = PatchFile::read(&data);
     assert_eq!(
-        done,
-        Some(Imported {
-            loaded: 1,
-            skipped: 2
-        })
+        file.entries,
+        [
+            FileEntry::Performance(0),
+            FileEntry::Performance(1),
+            FileEntry::Voice(0),
+            FileEntry::Voice(1),
+            FileEntry::Fseq(0)
+        ]
     );
-    assert_eq!(patch.voices[1], voices[0].voices[0]);
-    assert_eq!(patch.voices[0], Fs1rState::init_template(0).voices[0]);
+    // The second one first: its Fseq must not stay for the first.
+    let mut patch = Fs1rState::init_template(7);
+    assert_eq!(load(&mut patch, &data, 1, 0), COMPLETE);
+    assert_eq!(patch.perf, perfs[1].perf);
+    assert_eq!(patch.voices[2], voices[1]);
+    assert_eq!(patch.fseq_name(), "SPEAKS");
+    assert_eq!(load(&mut patch, &data, 0, 0), COMPLETE);
+    assert_eq!(patch.voices[2], voices[0]);
+    assert_eq!(patch.fseq_raw, None);
+
+    // By itself it lacks its voice, and says so.
+    let alone = bulk_dump(0x11, 0, 0, &perfs[0].perf);
+    assert_eq!(load(&mut patch, &alone, 0, 0), INCOMPLETE);
+}
+
+#[test]
+fn a_performance_with_eprom_voices_needs_the_eprom() {
+    let mut perf = Fs1rState::init_template(0);
+    perf.set_part(0, 0x01, 2); // bank PrA
+    perf.set_part(0, 0x02, 5);
+    for part in 1..4 {
+        perf.set_part(part, 0x01, 0);
+    }
+    let data = bulk_dump(0x11, 0, 0, &perf.perf);
+    let file = PatchFile::read(&data);
+    let mut bench = Workbench::new();
+    let mut patch = Fs1rState::init_template(1);
+    assert_eq!(
+        bench.file_entry(&mut patch, &file, file.entries[0], 0),
+        INCOMPLETE
+    );
+    let rom = RomFile::new("bank");
+    assert!(bench.load_rom(&rom.0));
+    assert_eq!(
+        bench.file_entry(&mut patch, &file, file.entries[0], 0),
+        COMPLETE
+    );
+    assert_eq!(patch.voice_name(0), "Voice 5");
 }
 
 #[test]
@@ -166,6 +359,7 @@ fn a_file_without_patches_changes_nothing() {
         rig.ed.status_msg.as_deref(),
         Some("NO FS1R OR DX7 PATCH IN notes.txt")
     );
+    assert!(rig.ed.file.is_none());
 }
 
 #[test]

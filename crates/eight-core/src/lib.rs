@@ -7,6 +7,7 @@
 pub mod dac;
 pub mod ffi;
 pub mod patch;
+pub mod patch_file;
 pub mod sysex;
 
 use std::ffi::{CStr, CString};
@@ -14,6 +15,7 @@ use std::path::Path;
 use std::ptr::NonNull;
 
 pub use patch::Fs1rState;
+pub use patch_file::PatchFile;
 
 /// Native FS1R DAC sample rate (`48_000 Hz`).
 pub const ENGINE_SAMPLE_RATE: f64 = 48_000.0;

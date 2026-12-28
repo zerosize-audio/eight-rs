@@ -11,6 +11,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - **SETUP → DAC EMULATION**, off by default: the frequency response of the FS1R's output stage, from the Sanyo LC78834M converter to the output socket. `docs/DAC.md` has the sources and what is left out.
+- **IMPORT .SYX** opens whole banks. All patches in the file are listed in **PROGRAMS** under **.SYX FILE**, and a click loads one. Performances take their internal voices and formant sequences from the same file, and the status line says if some are missing.
+- **IMPORT .SYX** also reads 32-voice DX7 banks, which it rejected before, and DX7II and TX802 performances. Files with a wrong checksum or a missing end byte load too.
+
+### Changed
+
+- An imported voice always goes into the active part, also if the file names another part. On part 1 it gives the performance its name, as an EPROM voice does.
 
 ## [0.1.1] - 2026-12-27
 
