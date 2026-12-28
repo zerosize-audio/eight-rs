@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-28
+
 ### Added
 
 - **SETUP → DAC EMULATION**, off by default: the frequency response of the FS1R's output stage, from the Sanyo LC78834M converter to the output socket. `docs/DAC.md` has the sources and what is left out.
