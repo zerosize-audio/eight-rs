@@ -344,9 +344,11 @@ fn capture_page(
 
 #[cfg(target_os = "macos")]
 fn main() {
-    let out_dir = std::env::args()
-        .nth(1)
+    let args: Vec<String> = std::env::args().collect();
+    let out_dir = args
+        .get(1)
         .map_or_else(|| PathBuf::from("screenshots"), PathBuf::from);
+    let igfx_only = args.iter().any(|a| a == "--igfx-only");
     std::fs::create_dir_all(&out_dir).expect("create out dir");
 
     let w = (EDITOR_SIZE.0 as f32 * NATIVE_PPP) as usize;
@@ -400,6 +402,30 @@ fn main() {
         (Page::Analyzer, "08_analyzer.png"),
         (Page::Setup, "09_setup.png"),
     ];
+
+    if igfx_only {
+        snap.set_page(Page::Home);
+        capture_page(&mut gl, &ctx, &mut snap, &out_dir, "01_home.png", 1.0);
+        snap.editor.igfx.category = eight_plugin::igfx::IgfxCategory::Bass;
+        zerosize_ui::Stepper::set_list_open(
+            &ctx,
+            eight_plugin::editor::igfx_ui::CAT_STEPPER_SALT,
+            true,
+        );
+        capture_page(
+            &mut gl,
+            &ctx,
+            &mut snap,
+            &out_dir,
+            "01b_home_igfx_popover.png",
+            1.6,
+        );
+        println!(
+            "Captured HOME + IGFX Popover screenshots in {}",
+            out_dir.display()
+        );
+        return;
+    }
 
     for (idx, (page, file)) in pages.iter().enumerate() {
         snap.set_page(*page);

@@ -5,6 +5,7 @@
 //! synthesis engine (`GPLv3`), plus typed FS1R `SysEx` and patch state modeling.
 
 pub mod ffi;
+pub mod igfx_map;
 pub mod patch;
 pub mod sysex;
 

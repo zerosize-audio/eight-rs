@@ -4,6 +4,7 @@
 //! Unified `zerosize-ui` editor for **eight-rs** (Yamaha FS1R on FSVR core).
 
 pub mod analyzer;
+pub mod igfx_ui;
 pub mod page_filter;
 pub mod page_formant;
 pub mod page_fx;
@@ -93,9 +94,7 @@ pub struct EditorUi {
     pub active_unv: usize,
     pub active_ctrl: usize,
     pub edit_all_ops: bool,
-    pub rand_amount: f32,
-    pub rand_scope: usize,
-    pub rand_seed: u64,
+    pub igfx: igfx_ui::IgfxUiState,
     pub prog_source: usize,
     pub prog_search: String,
     pub rename_buf: String,
@@ -146,9 +145,10 @@ impl EditorUi {
             active_unv: 0,
             active_ctrl: 0,
             edit_all_ops: false,
-            rand_amount: 0.30,
-            rand_scope: 0,
-            rand_seed: 0x8F51_8000_1234_5678,
+            igfx: igfx_ui::IgfxUiState::from_bytes(
+                crate::igfx::MODEL_BYTES,
+                Some(crate::igfx::EXPECTED_SCHEMA_HASH),
+            ),
             prog_source: 0,
             prog_search: String::new(),
             rename_buf,
@@ -180,6 +180,41 @@ impl EditorUi {
         if let Some(prev) = self.undo_stack.pop_back() {
             self.patch = prev;
             self.rename_buf = self.patch.perf_name();
+            self.persist_and_push_full();
+        }
+    }
+
+    /// Generates a new IGFX preset on the UI thread, blends it according to `amount` and `scope`,
+    /// pushes the prior patch onto `undo_stack`, and dispatches the updated state to FSVR.
+    pub fn apply_igfx(&mut self) {
+        if self.igfx.amount <= 0.0 {
+            return;
+        }
+        self.push_undo();
+        let scope = self.igfx.scope as u8;
+        let changed = crate::igfx::apply_igfx_to_patch_stratified(
+            &self.igfx.model,
+            &mut self.patch,
+            self.active_part,
+            self.igfx.category,
+            self.igfx.amount,
+            scope,
+            &mut self.igfx.deck,
+            &mut self.igfx.rng,
+        );
+        if !changed {
+            return;
+        }
+        if scope == 0 || scope == 3 {
+            // Load with zeroed FX types first, then push FX type-change SysEx so FSVR's
+            // `Effects::sync` populates authentic YSS236 ROM defaults (identical to `igfx_harness.rs`).
+            self.params.store_patch(&self.patch);
+            let cleared = eight_core::igfx_map::state_with_zeroed_fx_types(&self.patch);
+            self.shared.push_state(&cleared);
+            for msg in eight_core::igfx_map::fx_sync_sysex(&self.patch) {
+                self.shared.send_sysex(&msg);
+            }
+        } else {
             self.persist_and_push_full();
         }
     }
@@ -796,16 +831,6 @@ pub mod snapshot {
             self.editor.show(ctx, None);
         }
     }
-}
-
-/// Simple deterministic xorshift64 for the scoped randomizer.
-pub fn next_rand(seed: &mut u64) -> u64 {
-    let mut x = *seed;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *seed = x;
-    x
 }
 
 /// Helper to render a DAW-bound `IntParam` as a `zerosize_ui::Knob`. The engine gets the value from

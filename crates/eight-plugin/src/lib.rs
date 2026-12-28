@@ -12,6 +12,7 @@
 pub mod bg3d;
 pub mod editor;
 pub mod engine;
+pub mod igfx;
 pub mod os_files;
 pub mod params;
 pub mod scale;

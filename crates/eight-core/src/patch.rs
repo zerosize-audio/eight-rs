@@ -99,9 +99,9 @@ impl Fs1rState {
     #[must_use]
     pub fn blank() -> Self {
         let mut sys = [0u8; SYS_LEN];
-        sys[0x00] = 0; // tune hi
-        sys[0x01] = 64; // tune lo
-        sys[0x06] = 24; // note shift 0
+        sys[0x00] = 64; // master tune center (0 cents; matches FSVR Synth::init_system)
+        sys[0x01] = 0;
+        sys[0x06] = 64; // note shift 0 (0x40 = 0 semitones; matches FSVR Synth::init_system)
         sys[0x08] = 0; // performance mode
         sys[0x09] = 0x10; // perf channel = omni
         sys[0x12] = 1; // bank select on
