@@ -1,0 +1,20 @@
+EIGHT-RS FOR WINDOWS, 64 BIT
+
+1. Copy the folder eight-rs.vst3 to C:\Program Files\Common Files\VST3 and
+   eight-rs.clap to C:\Program Files\Common Files\CLAP. One of them is enough.
+2. Rescan plugins in your host.
+
+The plugins are not signed, so Windows may warn about the download.
+
+Then open eight-rs in your host. It plays right away. Loading a dump of your own
+FS1R's EPROM adds the factory library:
+https://github.com/zerosize-audio/eight-rs#get-the-eprom
+
+LICENSES
+eight-rs is free software under the GNU General Public License v3.0 (LICENSE).
+SOURCE.txt says where the exact source of this build is, and
+THIRD-PARTY-LICENSES.txt lists what else is built in. The plugins contain lookup
+tables from Yamaha's EPROM, which the GPL doesn't cover: see NOTICE.md.
+
+eight-rs is not made, endorsed or supported by Yamaha. Yamaha and FS1R are
+trademarks of Yamaha Corporation.

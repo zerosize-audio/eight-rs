@@ -6,37 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-28
+
 ### Added
 
-- Workspace upgraded to Rust Edition 2024 (`resolver = "3"`, `rust-version = "1.88"`) with strict `clippy::pedantic` workspace lints.
-- Open-source repository documentation and automation (`CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, GitHub Actions CI workflow, and issue/PR templates).
+- **SETUP → DAC EMULATION**, off by default: the frequency response of the FS1R's output stage, from the Sanyo LC78834M converter to the output socket. `docs/DAC.md` has the sources and what is left out.
+- **IMPORT .SYX** opens whole banks. All patches in the file are listed in **PROGRAMS** under **.SYX FILE**, and a click loads one. Performances take their internal voices and formant sequences from the same file, and the status line says if some are missing.
+- **IMPORT .SYX** also reads 32-voice DX7 banks, which it rejected before, and DX7II and TX802 performances. Files with a wrong checksum or a missing end byte load too.
 
 ### Changed
 
-- The license identifier is now `GPL-3.0-only` (was `GPL-3.0-or-later`), because FSVR is offered under version 3.0 only. Source files carry a copyright line and an SPDX tag.
-- `README.md`, `NOTICE.md` and the plugin's own text now say plainly that lookup tables from Yamaha's EPROM are part of the source and of every build. Earlier text said that no Yamaha data was included, which was wrong.
-- The README no longer links to a third-party EPROM archive, and no longer describes releases that don't exist yet.
-- CI collects the third-party license texts (`scripts/third_party_licenses.py`) and ships them with the macOS bundles.
-- Boxed `Fs1rState` inside `EngineCmd::SetState` (reducing command queue element size from ~2.9 KB to <= 64 bytes) and routed DAW FX-bypass automation directly on the audio thread without mutex locking.
-- Eliminated redundant scratch buffer copies in `Engine::process_block` and heap allocations in `decode_algorithm`.
-- Removed unused `rtrb` dependency from `eight-plugin`.
-- EPROM files, `.syx` files and bulk dumps are read and parsed off the audio thread. The engine gets a finished patch, or a second device with the EPROM already loaded, which cuts held notes once.
-- Knobs 1–4 (E1–E4 on HOME) now move EG attack, EG release, reverb send and pan in every Init patch. They had no destination before. At rest they leave the sound as it was.
-- CI uses a fixed Rust version, and the speed benchmark runs in a test binary of its own.
+- An imported voice always goes into the active part, also if the file names another part. On part 1 it gives the performance its name, as an EPROM voice does.
 
-### Fixed
+## [0.1.1] - 2026-12-27
 
-- The controller destination list was in the wrong order, so a controller set moved something other than its label said. Patches keep the number they were saved with, so the label of a set made earlier can change.
-- Importing an exported `.syx` file brings back the performance, all four voices and the Fseq, not just one of them.
-- Changing an effect type takes over the new type's defaults, so the saved project matches what you hear.
-- REVERT, the MODIFIED mark and Alt-click go back to the loaded patch again. Every whole-patch edit used to count as a load.
-- A selected or imported Fseq is saved with the project and plays again after a reload.
-- The host's knobs keep their effect after a patch load, and a MIDI program change shows up in the editor and in the saved project.
-- Import and EPROM messages report what happened. A 2 MB file that isn't an FS1R EPROM is refused, and `.mid` is no longer offered.
-- The Fseq display reads the frames in the right byte order.
-- The bypass switch on the FX page changes the host's parameter as well.
-- Renaming keeps spaces as you type and no longer cuts held notes. Turning a part off and on keeps its bank and channel.
-- TIME, DIFF and PAR 1 on the FX page no longer clear the upper part of a long value.
+The first full release. The plugins sound and work the same as in the 0.1.0 pre-release.
 
 ## [0.1.0] - 2026-12-27
 
@@ -48,3 +32,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Watertight parametric Yamaha FS1R 1U rack 3D CAD model (`cad/eight.sculta`) rendered as an OpenGL 3.2 Core architectural hidden-line backdrop (`bg3d.rs`).
 - Whole-window HiDPI scaling (`50%`–`160%`) and aspect-locked resize-drag fixes across AUv2, CLAP, and VST3, plus macOS Audio Unit v2 packaging (`packaging/auv2` via `clap-wrapper` v0.18.0) verified with `auval -v aumu Fs1r ZszA`.
 - Bring-Your-Own EPROM (`.bin`/`.rom`/`.zip` auto-extraction) and `.syx` import/export. No EPROM image or preset bank is committed in this repository; the lookup tables that do come from Yamaha's EPROM are listed in `NOTICE.md`.
+- Workspace upgraded to Rust Edition 2024 (`resolver = "3"`, `rust-version = "1.88"`) with strict `clippy::pedantic` workspace lints.
+- Open-source repository documentation and automation (`CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, GitHub Actions CI workflow, and issue/PR templates).
+
+### Changed
+
+- The license identifier is now `GPL-3.0-only` (was `GPL-3.0-or-later`), because FSVR is offered under version 3.0 only. Source files carry a copyright line and an SPDX tag.
+- `README.md`, `NOTICE.md` and the plugin's own text now say plainly that lookup tables from Yamaha's EPROM are part of the source and of every build. Earlier text said that no Yamaha data was included, which was wrong.
+- CI collects the third-party license texts (`scripts/third_party_licenses.py`) and ships them with every build.
+- Boxed `Fs1rState` inside `EngineCmd::SetState` (reducing command queue element size from ~2.9 KB to <= 64 bytes) and routed DAW FX-bypass automation directly on the audio thread without mutex locking.
+- Eliminated redundant scratch buffer copies in `Engine::process_block` and heap allocations in `decode_algorithm`.
+- Removed unused `rtrb` dependency from `eight-plugin`.
+- EPROM files, `.syx` files and bulk dumps are read and parsed off the audio thread. The engine gets a finished patch, or a second device with the EPROM already loaded, which cuts held notes once.
+- Knobs 1–4 (E1–E4 on HOME) now move EG attack, EG release, reverb send and pan in every Init patch. They had no destination before. At rest they leave the sound as it was.
+- CI builds a zip for macOS (Intel and Apple silicon), Windows and Linux on every push, checks that the plugins load, and publishes them as a release when `main` has notes for a new version in `docs/releases`.
+- CI uses a fixed Rust version, and the speed benchmark runs in a test binary of its own.
+
+### Fixed
+
+- Every patch played 40 semitones and 64 cents low, because the master tuning was written with the wrong zero points. Projects and `.syx` files saved before this are corrected when they load.
+- Silk Choir was about 20 dB quieter than the other Init patches: its formants sat near 0 Hz. They are now those of an "ah".
+- The controller destination list was in the wrong order, so a controller set moved something other than its label said. Patches keep the number they were saved with, so the label of a set made earlier can change.
+- Importing an exported `.syx` file brings back the performance, all four voices and the Fseq, not just one of them.
+- Changing an effect type takes over the new type's defaults, so the saved project matches what you hear.
+- REVERT, the MODIFIED mark and Alt-click go back to the loaded patch again. Every whole-patch edit used to count as a load.
+- A selected or imported Fseq is saved with the project and plays again after a reload.
+- The host's knobs keep their effect after a patch load, and a MIDI program change shows up in the editor and in the saved project.
+- Import and EPROM messages report what happened. A 2 MB file that isn't an FS1R EPROM is refused, and `.mid` is no longer offered.
+- The Fseq display reads the frames in the right byte order.
+- The bypass switch on the FX page changes the host's parameter as well.
+- Renaming keeps spaces as you type and no longer cuts held notes. Turning a part off and on keeps its bank and channel.
+- TIME, DIFF and PAR 1 on the FX page no longer clear the upper part of a long value.

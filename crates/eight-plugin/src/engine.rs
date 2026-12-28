@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use eight_core::dac::Dac;
 use eight_core::{Fs1rState, FsvrDevice};
 
 use crate::os_files::UserSettings;
@@ -116,6 +117,8 @@ pub enum EngineCmd {
     SetSpeed(i32),
     SetBend14(bool),
     SetCutoffGlide(bool),
+    /// The FS1R's output stage, behind the engine.
+    SetDac(bool),
     SetFxBypass(bool),
     AllNotesOff,
     Audition(bool),
@@ -291,6 +294,7 @@ impl Shared {
 /// `try_lock`s, and it leaves freeing memory to the other side.
 pub struct Engine {
     dev: FsvrDevice,
+    dac: Dac,
     shared: Arc<Shared>,
     sample_rate: f64,
     telemetry_counter: usize,
@@ -319,6 +323,7 @@ impl Engine {
         dev.set_state(&init);
         let mut engine = Self {
             dev,
+            dac: Dac::new(48_000.0),
             shared,
             sample_rate: 48_000.0,
             telemetry_counter: 0,
@@ -336,8 +341,15 @@ impl Engine {
         engine
     }
 
+    /// Not for the audio thread: the output stage's filter is made anew.
     pub fn set_sample_rate(&mut self, sr: f64) {
-        self.sample_rate = sr.max(8_000.0);
+        let rate = sr.max(8_000.0);
+        if rate != self.sample_rate {
+            let on = self.dac.is_on();
+            self.dac = Dac::new(rate);
+            self.dac.start(on);
+        }
+        self.sample_rate = rate;
         self.dev.set_sample_rate(self.sample_rate);
         self.shared
             .analyzer
@@ -347,6 +359,7 @@ impl Engine {
     /// Load an EPROM image and the engine settings. Reads a file: not for the audio thread.
     pub fn setup(&mut self, settings: &UserSettings) {
         workbench::configure(&mut self.dev, settings);
+        self.dac.start(settings.dac);
         if let Some(path) = &settings.eprom_path {
             let ok = self.dev.load_rom(path);
             self.shared.rom_loaded.store(ok, Ordering::Relaxed);
@@ -450,6 +463,7 @@ impl Engine {
             EngineCmd::SetSpeed(s) => self.dev.set_speed(*s),
             EngineCmd::SetBend14(on) => self.dev.set_bend14(*on),
             EngineCmd::SetCutoffGlide(on) => self.dev.set_cutoff_glide(*on),
+            EngineCmd::SetDac(on) => self.dac.set_on(*on),
             EngineCmd::SetFxBypass(on) => self.set_fx_bypass_direct(*on),
             EngineCmd::AllNotesOff => self.all_notes_off(),
             EngineCmd::Audition(on) => {
@@ -495,15 +509,16 @@ impl Engine {
 
         let t0 = Instant::now();
         self.dev.process(&mut out_l[..n], &mut out_r[..n]);
+        // Before the output stage, whose filter would hold on to them.
+        for x in out_l[..n].iter_mut().chain(&mut out_r[..n]) {
+            if !x.is_finite() {
+                *x = 0.0;
+            }
+        }
+        self.dac.process(&mut out_l[..n], &mut out_r[..n]);
         let cpu_s = t0.elapsed().as_secs_f64();
 
-        for (l, r) in out_l[..n].iter_mut().zip(&mut out_r[..n]) {
-            if !l.is_finite() {
-                *l = 0.0;
-            }
-            if !r.is_finite() {
-                *r = 0.0;
-            }
+        for (l, r) in out_l[..n].iter().zip(&out_r[..n]) {
             self.shared.analyzer.push(*l, *r);
         }
 

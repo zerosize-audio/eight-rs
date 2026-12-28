@@ -1,2 +1,7 @@
 [alias]
 xtask = "run --package xtask --release --"
+
+# FSVR links the static C++ runtime, and one plugin can't mix two. It also means that the plugins
+# need no Visual C++ redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -6,11 +6,20 @@ A Yamaha FS1R as a VST3 and CLAP plugin, and an Audio Unit on macOS. The FS1R is
 
 The sound comes from [FSVR](https://github.com/musicastudio/FSVR), an open-source rewrite of the FS1R's tone generator, filter and effects in C++. eight-rs puts it in a plugin with a full editor: every section of the synth has its own page, and nothing is behind a two-line display.
 
-It plays right away with eight Init patches of its own. If you have an FS1R, load a dump of its EPROM and the factory library appears too.
+It plays right away with eight Init patches of its own. Load a dump of the FS1R's EPROM and the factory library appears too.
 
 ## Install
 
-There is no release yet, so for now you [build the plugins yourself](#building). Then copy the format your DAW uses:
+The easiest way is the [Zerosize Audio manager](https://github.com/zerosize-audio/manager), which installs and updates eight-rs on macOS, Windows and Linux:
+
+1. Download the manager from its [latest release](https://github.com/zerosize-audio/manager/releases/latest) and open it. It isn't signed, so your system may warn you the first time; the manager's [README](https://github.com/zerosize-audio/manager#install) explains how to get past that.
+2. Find eight-rs in the list and press **INSTALL**.
+
+The manager puts the plugins in the folders below and shows when an update is out. Windows asks for permission at each install, because those folders are shared by all users.
+
+### By hand
+
+Download the zip for your system from the [latest release](https://github.com/zerosize-audio/eight-rs/releases/latest), or [build the plugins yourself](#building). Follow `INSTALL.txt` in the zip, and copy the format your DAW uses:
 
 | System | Put the plugins in |
 | --- | --- |
@@ -22,11 +31,11 @@ There is no release yet, so for now you [build the plugins yourself](#building).
 
 You don't need an EPROM to play. It adds the factory library: 384 performances, 1,408 voices (256 native and 1,152 from the DX7) and 90 formant sequences.
 
-1. Dump the v1.20 EPROM of your own FS1R. The image is 2 MB. Yamaha doesn't offer it as a download, and this project can't give you one.
+1. Get a v1.20 EPROM image, which is 2 MB. You can dump the one in your own FS1R, or try finding it on websites like [dbwbp.com](https://dbwbp.com/) and others. Yamaha doesn't offer it as a download, and this project can't give you one. Those sites have nothing to do with this project, and the image is Yamaha's copyright, so check what the law where you live allows.
 2. In the plugin, open **SETUP** and click **CHOOSE EPROM / .ZIP**.
 3. Pick the `.bin` or `.rom` file, or a `.zip` with it inside. The choice is remembered for new plugin instances too.
 
-Please don't share the image or put it in an issue.
+Please don't put the image in an issue here.
 
 ## Patches
 
@@ -34,7 +43,8 @@ Please don't share the image or put it in an issue.
 
 ![The PROGRAMS page](docs/media/programs.png)
 
-- **IMPORT .SYX** loads FS1R performances, voices and formant sequences, and DX7 voices. A file made with **EXPORT** comes back whole. From a bank, only the first patch loads, and the status line says how many more there are.
+- **IMPORT .SYX** loads FS1R performances, voices and formant sequences, DX7 voices and 32-voice banks, and DX7II and TX802 performances. A file with several patches loads the first one and lists them all under **.SYX FILE** on the **BANK** bar; click one to load it. A file made with **EXPORT** comes back whole.
+- A performance from a bank can use voices that aren't in the file. Load your EPROM for the preset ones; the status line says if something is missing.
 - **EXPORT .SYX** writes the performance and its four voices as standard FS1R bulk dumps.
 - **NAME** renames the patch, and **REVERT** goes back to the one you loaded.
 
@@ -60,13 +70,15 @@ Your DAW project saves the whole edited patch.
 
 - **SETUP** has the EPROM, the polyphony (32 to 128 voices), a quality setting for slower machines, the window size, and a switch for the 3D model of the rack behind the pages.
 
+SETUP → DAC EMULATION adds the FS1R's output stage: the converter and the analog filters behind it. The treble gets slightly softer, by 0.4 dB at 10 kHz and 1.8 dB at 20 kHz. It is off at first, and the difference is subtle. [What is modelled and what isn't](docs/DAC.md) is written down.
+
 Drag a knob up or down to turn it, with **Shift** for fine steps, or use the scroll wheel. **Double-click** to type a value: numbers, note names like `C4` and names like `HPF` all work. **Alt-click** (Option on a Mac) goes back to the loaded patch's value.
 
 Drag the bottom-right corner to resize the window, from 50% to 160%. Double-click the corner to go back to the default size.
 
 ## Good to know
 
-- macOS on Apple silicon is where this gets played and tested. CI builds macOS and Linux but not Windows, and neither Windows nor Linux has had much use, so bug reports are welcome.
+- macOS on Apple silicon is where this gets played and tested. CI builds and tests all three systems, but nobody has played the Windows, Linux and Intel Mac builds much, so bug reports are welcome.
 - Six held notes with the filter, reverb and variation on render at about 18 times real time on Apple silicon.
 - The engine runs at 48 kHz, as the hardware does, and is resampled to your project's rate.
 - The editor sends the engine the same MIDI and SysEx messages a hardware editor would. They stay inside the plugin: it can't control a real FS1R.
@@ -98,6 +110,8 @@ sudo apt install libgl-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-i
 ```
 
 If you pass a build on to someone else, run `python3 scripts/third_party_licenses.py` and include the `target/licenses` folder it writes.
+
+To release, set the version in `Cargo.toml` and push notes for it in `docs/releases/<version>.md` to `main`. GitHub then builds all three systems, tags the commit and publishes the release. A version with a suffix, such as `0.2.0-beta.1`, becomes a pre-release. Notes named `<version>.draft.md` release nothing.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks to run before a pull request, and [SECURITY.md](SECURITY.md) says how to report a vulnerability.
 

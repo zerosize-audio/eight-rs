@@ -12,6 +12,11 @@ fn main() {
         .join("../../vendor/FSVR")
         .canonicalize()
         .expect("vendor/FSVR submodule missing — run `git submodule update --init --recursive`");
+    // On Windows, canonicalize returns a `\\?\` path, which CMake doesn't take.
+    let fsvr_dir = match fsvr_dir.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) => PathBuf::from(plain),
+        None => fsvr_dir,
+    };
 
     println!("cargo:rerun-if-changed=cpp/fsvr_c_api.h");
     println!("cargo:rerun-if-changed=cpp/fsvr_c_api.cpp");
@@ -30,6 +35,13 @@ fn main() {
 
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // The cmake crate replaces these on MSVC and leaves out the optimization, which makes the
+        // engine slower than real time.
+        for var in ["CMAKE_C_FLAGS_RELEASE", "CMAKE_CXX_FLAGS_RELEASE"] {
+            cfg.define(var, "/O2 /Ob2 /DNDEBUG");
+        }
+    }
     if target_os == "macos" {
         let osx_arch = match target_arch.as_str() {
             "aarch64" => "arm64",
@@ -52,7 +64,11 @@ fn main() {
         .include(manifest_dir.join("cpp"))
         .include(fsvr_dir.join("src"))
         .opt_level(3);
-    if target_os != "windows" {
+    if target_os == "windows" {
+        bridge
+            .flag_if_supported("/EHsc")
+            .flag_if_supported("/utf-8");
+    } else {
         bridge.flag("-ffp-contract=off");
     }
     bridge.compile("fsvr_c_api");

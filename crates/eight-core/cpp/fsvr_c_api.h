@@ -10,6 +10,7 @@ extern "C" {
 #endif
 
 typedef struct FsvrDevice FsvrDevice;
+typedef struct FsvrBank FsvrBank;
 
 FsvrDevice* fsvr_create(void);
 void fsvr_destroy(FsvrDevice* dev);
@@ -58,6 +59,25 @@ void fsvr_levels(FsvrDevice* dev, float op_out[64], float part_out[4]);
 
 int fsvr_effect_filter(const uint8_t* common, int at, int wide, const double* hz, int n, double* db);
 int fsvr_effect_tail(const uint8_t* common, int block, int n, const double* hz, int bands, double* db, double* ms_out);
+
+// A patch file read into performances (kind 0), voices (1) and Fseqs (2).
+typedef struct FsvrItem {
+    const char* name;
+    const uint8_t* syx;   // the messages that load it
+    size_t syx_len;
+    int category;         // -1 for a DX one, which has none
+    int address;          // the bulk's high address byte, 0 for a DX voice
+    int number;           // its place in an internal bank, else -1
+    int slot;             // its place in a 32-voice DX bank, else -1
+    int for_voice;        // a performance the reader made up to play one voice
+    int part_voice[4];    // a performance's own voices, by index, else -1
+    int fseq;             // and its own Fseq, else -1
+} FsvrItem;
+
+FsvrBank* fsvr_bank_read(const uint8_t* data, size_t len);   // null if it can't be read
+void fsvr_bank_destroy(FsvrBank* bank);
+size_t fsvr_bank_count(const FsvrBank* bank, int kind);
+int fsvr_bank_item(const FsvrBank* bank, int kind, size_t index, FsvrItem* out);   // the pointers live as long as the bank
 
 const char* fsvr_simd(void);
 int fsvr_self_test(void);

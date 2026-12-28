@@ -1,0 +1,29 @@
+EIGHT-RS FOR macOS 11 OR NEWER, INTEL AND APPLE SILICON
+
+1. Copy the format your host uses. One of them is enough:
+
+   eight-rs.component  ~/Library/Audio/Plug-Ins/Components  (Logic, GarageBand)
+   eight-rs.vst3       ~/Library/Audio/Plug-Ins/VST3
+   eight-rs.clap       ~/Library/Audio/Plug-Ins/CLAP
+
+2. The plugins are not notarized by Apple, so macOS blocks them once they are
+   downloaded. To allow them, run this in Terminal:
+
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/eight-rs.component
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/eight-rs.vst3
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/eight-rs.clap
+
+3. Rescan plugins in your host.
+
+Then open eight-rs in your host. It plays right away. Loading a dump of your own
+FS1R's EPROM adds the factory library:
+https://github.com/zerosize-audio/eight-rs#get-the-eprom
+
+LICENSES
+eight-rs is free software under the GNU General Public License v3.0 (LICENSE).
+SOURCE.txt says where the exact source of this build is, and
+THIRD-PARTY-LICENSES.txt lists what else is built in. The plugins contain lookup
+tables from Yamaha's EPROM, which the GPL doesn't cover: see NOTICE.md.
+
+eight-rs is not made, endorsed or supported by Yamaha. Yamaha and FS1R are
+trademarks of Yamaha Corporation.

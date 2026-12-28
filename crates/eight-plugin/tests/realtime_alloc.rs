@@ -48,6 +48,7 @@ fn edits_reach_the_engine_without_allocating() {
             shared.send_sysex(&patch.set_voice(0, 0x57, value));
         }
         shared.push_cmd(EngineCmd::SwapDevice(FsvrDevice::new()));
+        shared.push_cmd(EngineCmd::SetDac(round % 2 == 0));
 
         let before = CALLS.get();
         engine.process_block(&mut l, &mut r);

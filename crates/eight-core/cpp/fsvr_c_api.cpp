@@ -3,6 +3,7 @@
 
 #include "fsvr_c_api.h"
 #include "fsvr.h"
+#include "patchfiles/patchfiles.h"
 
 #include <cstring>
 #include <vector>
@@ -10,6 +11,19 @@
 struct FsvrDevice {
     fsvr::Device dev;
 };
+
+struct FsvrBank {
+    fsvr::Bank bank;
+};
+
+static const std::vector<fsvr::Item>* items(const FsvrBank* b, int kind) {
+    switch (kind) {
+    case 0: return &b->bank.perfs;
+    case 1: return &b->bank.voices;
+    case 2: return &b->bank.fseqs;
+    default: return nullptr;
+    }
+}
 
 extern "C" {
 
@@ -125,6 +139,40 @@ int fsvr_load_rom_fseq(FsvrDevice* dev, int number) {
 
 int fsvr_load_syx(FsvrDevice* dev, const uint8_t* data, size_t len, int pick, int part) {
     return dev->dev.loadSyx(data, len, pick, part) ? 1 : 0;
+}
+
+FsvrBank* fsvr_bank_read(const uint8_t* data, size_t len) {
+    try {
+        return new FsvrBank{fsvr::readPatches(std::vector<uint8_t>(data, data + len), "")};
+    } catch (...) {   // nothing may be thrown into Rust
+        return nullptr;
+    }
+}
+
+void fsvr_bank_destroy(FsvrBank* bank) {
+    delete bank;
+}
+
+size_t fsvr_bank_count(const FsvrBank* bank, int kind) {
+    const auto* list = items(bank, kind);
+    return list ? list->size() : 0;
+}
+
+int fsvr_bank_item(const FsvrBank* bank, int kind, size_t index, FsvrItem* out) {
+    const auto* list = items(bank, kind);
+    if (!list || index >= list->size()) return 0;
+    const fsvr::Item& it = (*list)[index];
+    out->name = it.name.c_str();
+    out->syx = it.syx.data();
+    out->syx_len = it.syx.size();
+    out->category = it.address && !it.fromDx ? it.category : -1;
+    out->address = it.address;
+    out->number = it.number;
+    out->slot = it.slot;
+    out->for_voice = it.ofVoice ? 1 : 0;
+    std::memcpy(out->part_voice, it.partVoice, sizeof out->part_voice);
+    out->fseq = it.fseq;
+    return 1;
 }
 
 const char* fsvr_performance_name(const FsvrDevice* dev) {

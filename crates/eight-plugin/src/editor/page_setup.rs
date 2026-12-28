@@ -166,6 +166,17 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 }
             });
 
+            let mut dac = ed.settings.dac;
+            let dac_lbl = if dac { "ON" } else { "OFF" };
+            zerosize_ui::settings_row(ui, "DAC EMULATION", 190.0, |ui| {
+                ui.add(Capsule::new(&mut dac, dac_lbl));
+            });
+            if dac != ed.settings.dac {
+                ed.settings.dac = dac;
+                os_files::save_settings(&ed.settings);
+                ed.shared.push_cmd(EngineCmd::SetDac(dac));
+            }
+
             ui.add_space(10.0);
             ui.add(Label::section("DISPLAY & 3D CAD BACKDROP"));
             rule(ui);

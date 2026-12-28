@@ -59,6 +59,13 @@ impl Fs1rState {
             match ah {
                 0x00 if payload.len() >= SYS_LEN => {
                     state.sys.copy_from_slice(&payload[..SYS_LEN]);
+                    // Builds before 0.1.0 wrote these three by mistake, into every project and
+                    // export. They play 40 semitones and 64 cents low.
+                    if (state.sys[0x00], state.sys[0x01], state.sys[0x06]) == (0, 64, 24) {
+                        state.sys[0x00] = 64;
+                        state.sys[0x01] = 0;
+                        state.sys[0x06] = 64;
+                    }
                     got_any = true;
                 }
                 0x10 | 0x11 if payload.len() >= PERF_LEN => {
@@ -99,9 +106,8 @@ impl Fs1rState {
     #[must_use]
     pub fn blank() -> Self {
         let mut sys = [0u8; SYS_LEN];
-        sys[0x00] = 64; // master tune center (0 cents; matches FSVR Synth::init_system)
-        sys[0x01] = 0;
-        sys[0x06] = 64; // note shift 0 (0x40 = 0 semitones; matches FSVR Synth::init_system)
+        sys[0x00] = 64; // master tune 0
+        sys[0x06] = 64; // master note shift 0 (the performance, part and voice shifts have 24 as 0)
         sys[0x08] = 0; // performance mode
         sys[0x09] = 0x10; // perf channel = omni
         sys[0x12] = 1; // bank select on
@@ -423,10 +429,17 @@ impl Fs1rState {
                 v[0x2C] = 0; // All 8 parallel carriers!
                 v[0x3D] = 2;
                 v[0x57] = 96;
-                set_op(v, 0, 1, 0, 14, 7, 94, [99, 94, 90, 0], [16, 52, 60, 56]);
-                set_op(v, 1, 2, 0, 16, 7, 86, [99, 92, 86, 0], [18, 54, 62, 58]);
-                set_op(v, 2, 3, 0, 13, 6, 78, [99, 90, 84, 0], [20, 56, 64, 60]);
-                set_op(v, 3, 4, 0, 17, 5, 72, [99, 88, 80, 0], [22, 58, 66, 62]);
+                // The formants of an "ah". A formant operator's frequency is absolute, not a ratio:
+                // coarse 17 is about 880 Hz, a coarse step is an octave, and fine has 128 steps.
+                set_op(v, 0, 16, 85, 14, 7, 97, [99, 94, 90, 0], [16, 52, 60, 56]); // 700 Hz
+                set_op(v, 1, 17, 41, 16, 7, 93, [99, 92, 86, 0], [18, 54, 62, 58]); // 1.1 kHz
+                set_op(v, 2, 18, 79, 13, 7, 84, [99, 90, 84, 0], [20, 56, 64, 60]); // 2.7 kHz
+                set_op(v, 3, 18, 127, 17, 7, 76, [99, 88, 80, 0], [22, 58, 66, 62]); // 3.5 kHz
+                for (o, bandwidth) in [44, 46, 52, 54].into_iter().enumerate() {
+                    v[VOICE_COMMON_LEN + o * OP_LEN + 6] = bandwidth;
+                }
+                // A soft fundamental for body
+                set_op(v, 4, 1, 0, 15, 0, 86, [99, 94, 90, 0], [16, 52, 60, 56]);
                 // Add subtle unvoiced breath on UNV 1 & 2
                 for o in 0..2usize {
                     let q = &mut v[VOICE_COMMON_LEN + o * OP_LEN + OP_UNV_OFFSET
