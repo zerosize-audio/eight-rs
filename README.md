@@ -69,6 +69,8 @@ Your DAW project saves the whole edited patch.
 
 - **SETUP** has the EPROM, the polyphony (32 to 128 voices), a quality setting for slower machines, the window size, and a switch for the 3D model of the rack behind the pages.
 
+SETUP → DAC EMULATION adds the FS1R's output stage: the converter and the analog filters behind it. The treble gets slightly softer, by 0.4 dB at 10 kHz and 1.8 dB at 20 kHz. It is off at first, and the difference is subtle. [What is modelled and what isn't](docs/DAC.md) is written down.
+
 Drag a knob up or down to turn it, with **Shift** for fine steps, or use the scroll wheel. **Double-click** to type a value: numbers, note names like `C4` and names like `HPF` all work. **Alt-click** (Option on a Mac) goes back to the loaded patch's value.
 
 Drag the bottom-right corner to resize the window, from 50% to 160%. Double-click the corner to go back to the default size.

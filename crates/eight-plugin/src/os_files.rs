@@ -36,6 +36,9 @@ pub struct UserSettings {
     pub bend14: bool,
     #[serde(default = "default_true")]
     pub cutoff_glide: bool,
+    /// Whether the output goes through the FS1R's converter and output filters.
+    #[serde(default)]
+    pub dac: bool,
 }
 
 fn default_bg3d() -> bool {
@@ -62,6 +65,7 @@ impl Default for UserSettings {
             speed_tier: 0,
             bend14: true,
             cutoff_glide: true,
+            dac: false,
         }
     }
 }
