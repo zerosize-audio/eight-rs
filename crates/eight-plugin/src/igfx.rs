@@ -16,15 +16,28 @@
 )]
 
 use std::fmt;
+use std::sync::LazyLock;
 
 use eight_core::Fs1rState;
-use eight_core::igfx_map::{IGFX_SCHEMA_HASH, apply_igfx_params_scoped, extract_igfx_params};
+use eight_core::igfx_map::{
+    IGFX_SCHEMA_HASH, SLOTS, apply_igfx_params_scoped, extract_igfx_params,
+};
 
 /// Embedded quantized `igfx-eight.igfx` neural preset generator (`q8_0`).
 pub const MODEL_BYTES: &[u8] = include_bytes!("../assets/igfx-eight.igfx");
 
 /// Expected FNV-1a 64-bit schema hash matching `igfx/param_manifest.json`.
 pub const EXPECTED_SCHEMA_HASH: u64 = IGFX_SCHEMA_HASH;
+
+/// Where the note shifts of the part and of the voice are among the parameters.
+static NOTE_SHIFTS: LazyLock<[usize; 2]> = LazyLock::new(|| {
+    ["part.note_shift", "voice.note_shift"].map(|id| {
+        SLOTS
+            .iter()
+            .position(|slot| slot.param.id == id)
+            .expect("the presets have both note shifts")
+    })
+});
 
 /// Magic bytes at offset 0 of every `.igfx` file.
 pub const IGFX_MAGIC: [u8; 4] = *b"IGFX";
@@ -244,9 +257,23 @@ impl fmt::Display for IgfxError {
 
 impl std::error::Error for IgfxError {}
 
-/// Per-category shuffled stratified quantile deck (`24` bins covering `(0, 1)`) so interactive
-/// DAW clicks visit every distinct archetype before repeating and stay off discrete algorithm
-/// jump boundaries while keeping `z0[1..]` pure i.i.d. `N(0, 1)` for continuous macro variation.
+/// Layout of the generator's input vector `z0`, fixed at training time (`v13_train.py`).
+///
+/// `z0[..64]` is the `±1` key of an archetype slot, `z0[64..80]` the `±1` key of an FX rack,
+/// `z0[80..92]` twelve `N(0, 1)` macros. Every other entry is zero.
+mod noise {
+    pub const SLOT_KEY: usize = 64;
+    pub const RACK_KEY: usize = 16;
+    pub const MACROS: usize = 12;
+    pub const SLOT_TAG: u64 = 1;
+    pub const RACK_TAG: u64 = 2;
+}
+
+/// Number of FX racks per category. Rack `0` keeps the archetype's own effects.
+const RACKS: usize = 8;
+
+/// Per-category shuffled deck of archetype slots, so repeated clicks visit every archetype of a
+/// category before any of them comes back.
 #[derive(Debug, Clone)]
 pub struct IgfxDeck {
     order: [[u8; Self::SLOTS]; NUM_CATEGORIES],
@@ -255,7 +282,8 @@ pub struct IgfxDeck {
 }
 
 impl IgfxDeck {
-    pub const SLOTS: usize = 24;
+    /// Archetypes per category held by the embedded model.
+    pub const SLOTS: usize = 128;
 
     #[must_use]
     pub fn new(rng: &mut IgfxRng) -> Self {
@@ -276,8 +304,7 @@ impl IgfxDeck {
             *slot = i as u8;
         }
         for i in (1..Self::SLOTS).rev() {
-            let j = (rng.next_u64() as usize) % (i + 1);
-            arr.swap(i, j);
+            arr.swap(i, rng.below(i + 1));
         }
         // Prevent consecutive repeat across a deck wrap-around boundary.
         if arr[0] == self.last_slot[cat_idx] {
@@ -286,8 +313,8 @@ impl IgfxDeck {
         self.cursor[cat_idx] = 0;
     }
 
-    /// Draws the next stratified standard-normal archetype coordinate `z0[0]` for `category`.
-    pub fn next_archetype_z(&mut self, category: IgfxCategory, rng: &mut IgfxRng) -> f32 {
+    /// Draws the next archetype slot for `category`.
+    pub fn next_slot(&mut self, category: IgfxCategory, rng: &mut IgfxRng) -> usize {
         let c = category.index();
         if self.cursor[c] >= Self::SLOTS {
             self.reshuffle(c, rng);
@@ -295,64 +322,16 @@ impl IgfxDeck {
         let slot = self.order[c][self.cursor[c]];
         self.cursor[c] += 1;
         self.last_slot[c] = slot;
-        // Stay cleanly inside the central 60% of each quantile cell to avoid algorithm boundaries.
-        let jitter = 0.20 + 0.60 * rng.unit_open();
-        let u = ((f32::from(slot) + jitter) / (Self::SLOTS as f32)).clamp(1e-5, 1.0 - 1e-5);
-        probit_f32(u)
+        slot as usize
     }
 }
 
-/// Peter Acklam's rational approximation to the inverse standard normal CDF `Phi^-1(p)`.
-#[must_use]
-fn probit_f32(p: f32) -> f32 {
-    const A: [f64; 6] = [
-        -3.969_683_028_665_376e1,
-        2.209_460_984_245_205e2,
-        -2.759_285_104_469_687e2,
-        1.383_577_518_672_69e2,
-        -3.066_479_806_614_716e1,
-        2.506_628_277_459_239e0,
-    ];
-    const B: [f64; 5] = [
-        -5.447_609_879_822_406e1,
-        1.615_858_368_580_409e2,
-        -1.556_989_798_598_866e2,
-        6.680_131_188_771_972e1,
-        -1.328_068_155_288_572e1,
-    ];
-    const C: [f64; 6] = [
-        -7.784_894_002_430_293e-3,
-        -3.223_964_580_411_365e-1,
-        -2.400_758_277_161_838e0,
-        -2.549_732_539_343_734e0,
-        4.374_664_141_464_968e0,
-        2.938_163_982_698_783e0,
-    ];
-    const D: [f64; 4] = [
-        7.784_695_709_041_462e-3,
-        3.224_671_290_700_398e-1,
-        2.445_134_137_142_996e0,
-        3.754_408_661_907_416e0,
-    ];
-    const P_LOW: f64 = 0.02425;
-    const P_HIGH: f64 = 1.0 - P_LOW;
-
-    let p = f64::from(p).clamp(1e-7, 1.0 - 1e-7);
-    let x = if p < P_LOW {
-        let q = (-2.0 * p.ln()).sqrt();
-        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    } else if p <= P_HIGH {
-        let q = p - 0.5;
-        let r = q * q;
-        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
-            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
-    } else {
-        let q = (-2.0 * (1.0 - p).ln()).sqrt();
-        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    };
-    x as f32
+/// Fills `out` with the `±1` key of entry `index` in the key family `tag`.
+fn write_sign_key(tag: u64, index: usize, out: &mut [f32]) {
+    let bits = IgfxRng::new((tag << 32) | index as u64).next_u64();
+    for (k, v) in out.iter_mut().enumerate() {
+        *v = if (bits >> k) & 1 == 1 { 1.0 } else { -1.0 };
+    }
 }
 
 /// Deterministic `SplitMix64` PRNG with Box-Muller Gaussian sampling.
@@ -379,6 +358,11 @@ impl IgfxRng {
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
+    }
+
+    /// Uniform index in `0..n`.
+    fn below(&mut self, n: usize) -> usize {
+        (self.next_u64() % n as u64) as usize
     }
 
     /// Uniform float in `(0, 1)`.
@@ -829,7 +813,29 @@ impl IgfxModel {
         self.generate_with_scratch(category, 1.0, rng, &mut scratch)
     }
 
-    /// Generates a fresh decoded parameter vector using caller-owned `IgfxScratch` and noise temperature.
+    /// Draws the generator input for archetype `slot` with a random FX rack and random macros.
+    fn draw_noise(&self, slot: usize, macro_amount: f32, rng: &mut IgfxRng) -> Vec<f32> {
+        // Three draws in ten keep the archetype's own effects; the rest swap in another rack.
+        let rack = if rng.unit_open() < 0.3 {
+            0
+        } else {
+            1 + rng.below(RACKS - 1)
+        };
+        let mut z0 = vec![0.0_f32; self.vec_dim];
+        let (slot_key, rest) = z0.split_at_mut(noise::SLOT_KEY);
+        let (rack_key, rest) = rest.split_at_mut(noise::RACK_KEY);
+        write_sign_key(noise::SLOT_TAG, slot, slot_key);
+        write_sign_key(noise::RACK_TAG, rack, rack_key);
+        for pair in rest[..noise::MACROS].chunks_exact_mut(2) {
+            let (a, b) = rng.normal_pair();
+            pair[0] = a * macro_amount;
+            pair[1] = b * macro_amount;
+        }
+        z0
+    }
+
+    /// Generates a fresh decoded parameter vector using caller-owned `IgfxScratch`. `temperature`
+    /// (`0.0..=1.0`) scales the macro variation around the chosen archetype.
     pub fn generate_with_scratch(
         &self,
         category: IgfxCategory,
@@ -837,19 +843,9 @@ impl IgfxModel {
         rng: &mut IgfxRng,
         scratch: &mut IgfxScratch,
     ) -> Vec<f32> {
-        let temp = temperature.clamp(0.1, 2.0);
-        let mut z0 = vec![0.0_f32; self.vec_dim];
-        let mut i = 0;
-        while i < self.vec_dim {
-            let (a, b) = rng.normal_pair();
-            z0[i] = a * temp;
-            if i + 1 < self.vec_dim {
-                z0[i + 1] = b * temp;
-            }
-            i += 2;
-        }
+        let z0 = self.draw_noise(rng.below(IgfxDeck::SLOTS), temperature.clamp(0.0, 1.0), rng);
         let x1 = self.sample_latent_from_noise(&z0, category, scratch);
-        self.decode_latent(&x1)
+        self.decode_in_tune(&x1, category)
     }
 
     /// Generates a patch blended with `current` according to `amount` (`0.0..=1.0`) and `scope_id`
@@ -868,8 +864,8 @@ impl IgfxModel {
         self.blend_target(amount, scope_id, current, &target, rng)
     }
 
-    /// Generates a patch using a per-category stratified anti-repeat deck for `z0[0]`
-    /// and pure i.i.d. `N(0, 1)` noise for the 12 continuous macro axes `z0[1..]`.
+    /// Generates a patch whose archetype comes from the per-category anti-repeat `deck`, with a
+    /// random FX rack and random macros.
     #[must_use]
     pub fn generate_blended_stratified(
         &self,
@@ -880,22 +876,11 @@ impl IgfxModel {
         deck: &mut IgfxDeck,
         rng: &mut IgfxRng,
     ) -> Vec<f32> {
-        let mut z0 = vec![0.0_f32; self.vec_dim];
-        let mut i = 0;
-        while i < self.vec_dim {
-            let (a, b) = rng.normal_pair();
-            z0[i] = a;
-            if i + 1 < self.vec_dim {
-                z0[i + 1] = b;
-            }
-            i += 2;
-        }
-        if !z0.is_empty() {
-            z0[0] = deck.next_archetype_z(category, rng);
-        }
+        let slot = deck.next_slot(category, rng);
+        let z0 = self.draw_noise(slot, 1.0, rng);
         let mut scratch = self.make_scratch();
         let x1 = self.sample_latent_from_noise(&z0, category, &mut scratch);
-        let target = self.decode_latent(&x1);
+        let target = self.decode_in_tune(&x1, category);
         self.blend_target(amount, scope_id, current, &target, rng)
     }
 
@@ -918,6 +903,14 @@ impl IgfxModel {
             }
             let tgt = target[i];
             let blended = match desc.kind {
+                // Halfway between two octaves is out of tune, so it's one or the other.
+                _ if NOTE_SHIFTS.contains(&i) => {
+                    if amt >= 0.999 || rng.unit_open() < amt {
+                        tgt
+                    } else {
+                        cur
+                    }
+                }
                 ParamKind::Continuous => {
                     (cur + amt * (tgt - cur)).clamp(desc.min_val, desc.max_val)
                 }
@@ -935,6 +928,22 @@ impl IgfxModel {
             out.push(blended);
         }
         out
+    }
+
+    /// Decodes `x1` with the note shifts at whole octaves, as in every pitched sound the model has
+    /// learned. The network can miss by a semitone, which is little to it but not to the ear.
+    fn decode_in_tune(&self, x1: &[f32], category: IgfxCategory) -> Vec<f32> {
+        use IgfxCategory::{Ambient, Bass, Keys, Lead, Pad, Sequence, Synth};
+        let mut values = self.decode_latent(x1);
+        let snapped = match category {
+            Synth | Bass | Pad | Lead | Keys => &NOTE_SHIFTS[..],
+            Sequence | Ambient => &NOTE_SHIFTS[..1],
+            _ => &[],
+        };
+        for &i in snapped {
+            values[i] = (values[i] / 12.0).round() * 12.0;
+        }
+        values
     }
 
     /// Decodes a raw flow vector `x1` into typed numeric parameter values.
@@ -1219,32 +1228,30 @@ mod tests {
     }
 
     #[test]
-    fn stratified_deck_visits_all_slots_without_back_to_back_repeats() {
+    fn deck_visits_every_slot_before_repeating() {
         let mut rng = IgfxRng::new(0x1234_5678_9ABC_DEF0);
         let mut deck = IgfxDeck::new(&mut rng);
-        assert!(probit_f32(0.5).abs() < 1e-6);
-        assert!((probit_f32(0.841_344_7) - 1.0).abs() < 1e-3);
-        assert!((probit_f32(0.158_655_3) + 1.0).abs() < 1e-3);
-
-        let mut prev_z = f32::NAN;
-        let mut seen = [false; IgfxDeck::SLOTS];
-        for step in 0..(IgfxDeck::SLOTS * 3) {
-            let z = deck.next_archetype_z(IgfxCategory::Bass, &mut rng);
-            assert!(z.is_finite());
-            if step > 0 {
-                assert!(
-                    (z - prev_z).abs() > 1e-3,
-                    "consecutive repeat at step {step}"
-                );
-            }
-            prev_z = z;
-            if step < IgfxDeck::SLOTS {
-                seen[deck.last_slot[IgfxCategory::Bass.index()] as usize] = true;
+        let mut prev = usize::MAX;
+        for _ in 0..3 {
+            let mut seen = [false; IgfxDeck::SLOTS];
+            for _ in 0..IgfxDeck::SLOTS {
+                let slot = deck.next_slot(IgfxCategory::Bass, &mut rng);
+                assert_ne!(slot, prev, "back-to-back repeat");
+                assert!(!seen[slot], "slot {slot} came back early");
+                seen[slot] = true;
+                prev = slot;
             }
         }
-        assert!(
-            seen.iter().all(|&s| s),
-            "first pass must visit all 24 slots"
-        );
+    }
+
+    #[test]
+    fn slot_keys_are_distinct() {
+        let mut keys = std::collections::HashSet::new();
+        for slot in 0..IgfxDeck::SLOTS {
+            let mut key = [0.0_f32; noise::SLOT_KEY];
+            write_sign_key(noise::SLOT_TAG, slot, &mut key);
+            keys.insert(key.map(|v| v > 0.0));
+        }
+        assert_eq!(keys.len(), IgfxDeck::SLOTS);
     }
 }

@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use eight_core::igfx_map::{
-    IGFX_PARAM_COUNT, apply_igfx_params_scoped, extract_igfx_params, sync_fx_type_defaults,
+    IGFX_PARAM_COUNT, SLOTS, apply_igfx_params_scoped, extract_igfx_params, manifest_json,
 };
 use eight_core::patch::EpromCatalog;
 use eight_core::{Fs1rState, FsvrDevice};
@@ -159,7 +159,7 @@ impl SynthWorker {
 
     fn reset_device_for_probe(&mut self) {
         self.dev.all_notes_off();
-        sync_fx_type_defaults(&mut self.dev, &self.state);
+        self.dev.set_state(&self.state);
         // 50 ms settling pre-roll so envelopes & YSS236 FX buffers start from clean digital zero
         let settle_frames = ((self.sample_rate as f32) * 0.050).round() as usize;
         let mut rem = settle_frames;
@@ -274,6 +274,23 @@ fn dump_eprom_presets(eprom_path: &std::path::Path, out_path: &std::path::Path) 
     );
 }
 
+/// Preset values (f32) of patches stored as 400 performance and 608 voice bytes each.
+fn encode_states(states: &str, out: &str) {
+    let mut values = Vec::new();
+    for bytes in std::fs::read(states)
+        .expect("read the states")
+        .chunks_exact(1008)
+    {
+        let mut state = Fs1rState::blank();
+        state.perf.copy_from_slice(&bytes[..400]);
+        state.voices[0].copy_from_slice(&bytes[400..]);
+        for value in extract_igfx_params(&state, 0) {
+            values.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    std::fs::write(out, values).expect("write the values");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut manifest_path = PathBuf::from("igfx/param_manifest.json");
@@ -287,6 +304,15 @@ fn main() {
             "--dump-eprom" if i + 2 < args.len() => {
                 dump_eprom_args = Some((PathBuf::from(&args[i + 1]), PathBuf::from(&args[i + 2])));
                 i += 3;
+            }
+            "--write-manifest" if i + 1 < args.len() => {
+                std::fs::write(&args[i + 1], manifest_json()).expect("write the manifest");
+                println!("{} parameters", SLOTS.len());
+                return;
+            }
+            "--encode" if i + 2 < args.len() => {
+                encode_states(&args[i + 1], &args[i + 2]);
+                return;
             }
             "--manifest" if i + 1 < args.len() => {
                 manifest_path = PathBuf::from(&args[i + 1]);

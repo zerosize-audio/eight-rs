@@ -4,7 +4,7 @@
 
 A Yamaha FS1R as a VST3 and CLAP plugin, and an Audio Unit on macOS. The FS1R is the 1998 rack synth that pairs eight FM operators with eight formant operators, so it can do glassy electric pianos and also vowels, choirs and things that nearly talk.
 
-The sound comes from [FSVR](https://github.com/musicastudio/FSVR), an open-source rewrite of the FS1R's tone generator, filter and effects in C++. eight-rs puts it in a plugin with a full editor: every section of the synth has its own page, and nothing is behind a two-line display.
+The sound comes from [FSVR](https://github.com/musicastudio/FSVR), an open-source rewrite of the FS1R's tone generator, filter and effects in C++. eight-rs puts it in a plugin with a full editor: every section of the synth has its own page, every parameter can be edited, and nothing is behind a two-line display.
 
 It plays right away with eight Init patches of its own. Load a dump of the FS1R's EPROM and the factory library appears too.
 
@@ -52,7 +52,10 @@ Your DAW project saves the whole edited patch.
 
 ## The editor
 
-- **HOME** has eight knobs you can automate from the DAW, the signal chain (click a block to open its page), and **RANDOM**, which rolls a new patch from the current one. It can roll everything or only the operators, filter or effects, and **UNDO** takes it back.
+- **HOME** has eight knobs you can automate from the DAW, the signal chain (click a block to open its page), and **RANDOM**, which makes a new patch.
+
+  **TYPE** says what **RANDOM** should make: a bass, a pad, a kick, something weird or one of 12 others, or anything at all. **AMOUNT** sets how far it moves from the current patch, and **SCOPE** keeps it to the operators, the filter or the effects. It sets 712 parameters, but leaves the volume, pan, MIDI channels, controllers and formant sequence alone. **UNDO** takes it back.
+
 - **PARTS** sets up the four parts: volume, pan, tuning, note range, portamento and sends. The eight controller sets below decide what the mod wheel, knobs and other sources move.
 - **OPS** edits the eight FM operators, with the 88 algorithms drawn as a graph and a live plot of each operator's waveform.
 
@@ -63,7 +66,14 @@ Your DAW project saves the whole edited patch.
 
 ![The FILTER page](docs/media/filter.png)
 
-- **FX** has the reverb, variation and insertion effects and the master EQ, with the EQ curve drawn as you turn it.
+- **FX** has the reverb, variation and insertion effects with all their settings, and the master EQ, with its curve drawn as you turn it.
+
+![The FX page](docs/media/fx.png)
+
+- **ALL PARAMS** lists every parameter of the FS1R by name, also the ones that no other page has, such as the system settings. Type in **FIND** to search them all.
+
+![The ALL PARAMS page](docs/media/all_params.png)
+
 - **ANALYZER** shows the output as a spectrum, an oscilloscope, level meters and stereo correlation.
 
 ![The ANALYZER page](docs/media/analyzer.png)

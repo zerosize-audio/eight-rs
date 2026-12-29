@@ -4,7 +4,7 @@
 //! Headless OpenGL 3.2 Core Retina screenshot renderer for **eight-rs**.
 //!
 //! Renders every live page (`home`, `programs`, `parts`, `ops`, `formant`, `filter`, `fx`,
-//! `analyzer`, `setup`) with both the Sculta Yamaha FS1R 3D CAD wireframe (`bg3d.rs`) AND
+//! `all params`, `analyzer`, `setup`) with both the Sculta Yamaha FS1R 3D CAD wireframe (`bg3d.rs`) AND
 //! live FSVR audio driving `ANALYZER`, `OPS` waveform/meters, and `FX` EQ response!
 //!
 //! Usage:
@@ -399,8 +399,9 @@ fn main() {
         (Page::Formant, "05_formant.png"),
         (Page::Filter, "06_filter.png"),
         (Page::Fx, "07_fx.png"),
-        (Page::Analyzer, "08_analyzer.png"),
-        (Page::Setup, "09_setup.png"),
+        (Page::AllParams, "08_all_params.png"),
+        (Page::Analyzer, "09_analyzer.png"),
+        (Page::Setup, "10_setup.png"),
     ];
 
     if igfx_only {
@@ -445,7 +446,7 @@ fn main() {
     }
 
     println!(
-        "All 9 Retina OpenGL screenshots captured in {}",
+        "All 10 Retina OpenGL screenshots captured in {}",
         out_dir.display()
     );
 }

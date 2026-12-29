@@ -12,7 +12,9 @@ use nih_plug::prelude::ParamSetter;
 use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
 use zerosize_ui::{Capsule, DotGraph, KnobSize, Label, Switch, rule};
 
-use super::{EditorUi, KnobSpec, at, byte_knob, enum_stepper};
+use eight_core::fs1r_params::Param;
+
+use super::{EditorUi, KnobSpec, at, byte_knob, enum_stepper, page_all};
 
 const EQ_SHAPES: [&str; 2] = ["SHELF", "PEAK"];
 
@@ -68,11 +70,10 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
     let col3 = (content.width() - 48.0) / 3.0;
     let fmt_bi = |x: i32| format!("{:+}", x - 64);
 
-    // Helper for a single FX byte/wide small knob so the 3 effect columns stay concise and DRY.
+    // Helper for a single small FX knob so the 3 effect columns stay concise and DRY.
     let draw_fx_knob = |ed: &mut EditorUi,
                         ui: &mut Ui,
                         idx: usize,
-                        wide_base: Option<usize>,
                         label: &str,
                         signed: bool,
                         salt: &'static str| {
@@ -87,19 +88,12 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             fmt: signed.then_some(&fmt_bi as &dyn Fn(i32) -> String),
         };
         if byte_knob(ui, &mut val, stored, &spec, salt) {
-            let syx = match wide_base {
-                // The knob is the low seven bits. Keep the high ones, which some types use.
-                Some(base) => {
-                    let high = ed.patch.perf_fx_wide(base) & !0x7F;
-                    ed.patch.set_perf_fx_wide(base, high | u16::from(val))
-                }
-                None => ed.patch.set_perf_fx(idx, val),
-            };
+            let syx = ed.patch.set_perf_fx(idx, val);
             ed.send_sysex_and_persist(&syx);
         }
     };
 
-    // 1. REVERB (fx[0x58]=type, 0x59=pan, 0x5A=return, 0x00/0x02/0x04/0x06=wide params 1..4)
+    // 1. REVERB (fx[0x58]=type, 0x59=pan, 0x5A=return)
     let c0x = x0;
     at(
         ui,
@@ -123,15 +117,13 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                draw_fx_knob(ed, ui, 0x5A, None, "RETURN", false, "revret");
-                draw_fx_knob(ed, ui, 0x59, None, "PAN", true, "revpan");
-                draw_fx_knob(ed, ui, 0x01, Some(0x00), "TIME", false, "revp1");
-                draw_fx_knob(ed, ui, 0x03, Some(0x02), "DIFF", false, "revp2");
+                draw_fx_knob(ed, ui, 0x5A, "RETURN", false, "revret");
+                draw_fx_knob(ed, ui, 0x59, "PAN", true, "revpan");
             });
         },
     );
 
-    // 2. VARIATION (fx[0x5B]=type, 0x5C=pan, 0x5D=return, 0x5E=var->rev, 0x18/0x1A=params 1..2)
+    // 2. VARIATION (fx[0x5B]=type, 0x5C=pan, 0x5D=return, 0x5E=var->rev)
     let c1x = x0 + col3 + 24.0;
     at(
         ui,
@@ -155,10 +147,9 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                draw_fx_knob(ed, ui, 0x5D, None, "RETURN", false, "varret");
-                draw_fx_knob(ed, ui, 0x5C, None, "PAN", true, "varpan");
-                draw_fx_knob(ed, ui, 0x5E, None, "TO REV", false, "var2rev");
-                draw_fx_knob(ed, ui, 0x19, Some(0x18), "PAR 1", false, "varp1");
+                draw_fx_knob(ed, ui, 0x5D, "RETURN", false, "varret");
+                draw_fx_knob(ed, ui, 0x5C, "PAN", true, "varpan");
+                draw_fx_knob(ed, ui, 0x5E, "TO REV", false, "var2rev");
             });
         },
     );
@@ -187,17 +178,23 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                draw_fx_knob(ed, ui, 0x63, None, "LEVEL", false, "inslvl");
-                draw_fx_knob(ed, ui, 0x60, None, "PAN", true, "inspan");
-                draw_fx_knob(ed, ui, 0x61, None, "TO REV", false, "ins2rev");
-                draw_fx_knob(ed, ui, 0x62, None, "TO VAR", false, "ins2var");
+                draw_fx_knob(ed, ui, 0x63, "LEVEL", false, "inslvl");
+                draw_fx_knob(ed, ui, 0x60, "PAN", true, "inspan");
+                draw_fx_knob(ed, ui, 0x61, "TO REV", false, "ins2rev");
+                draw_fx_knob(ed, ui, 0x62, "TO VAR", false, "ins2var");
             });
         },
     );
 
+    // The current types' own parameters, up to 16 each
+    for (x, section) in [(c0x, "REVERB"), (c1x, "VARIATION"), (c2x, "INSERTION")] {
+        let list = Rect::from_min_size(Pos2::new(x, y0 + 360.0), vec2(col3 - 10.0, 196.0));
+        page_all::fx_values(ed, ui, list, section);
+    }
+
     at(
         ui,
-        Rect::from_min_size(Pos2::new(x0, y0 + 436.0), vec2(content.width(), 12.0)),
+        Rect::from_min_size(Pos2::new(x0, y0 + 556.0), vec2(content.width(), 12.0)),
         |ui| {
             rule(ui);
         },
@@ -206,7 +203,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
     // ---- Bottom Row: 3-Band Master Parametric EQ ----
     at(
         ui,
-        Rect::from_min_size(Pos2::new(x0, y0 + 454.0), vec2(content.width(), 38.0)),
+        Rect::from_min_size(Pos2::new(x0, y0 + 572.0), vec2(content.width(), 38.0)),
         |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 20.0;
@@ -231,23 +228,27 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
         },
     );
 
-    let eq_knobs: [(usize, &str, i32, i32, bool); 9] = [
-        (0x64, "LO GAIN", 52, 76, true),
-        (0x65, "LO FREQ", 4, 40, false),
-        (0x66, "LO Q", 1, 120, false),
-        (0x68, "MID GN", 52, 76, true),
-        (0x69, "MID FRQ", 14, 54, false),
-        (0x6A, "MID Q", 1, 120, false),
-        (0x6B, "HI GAIN", 52, 76, true),
-        (0x6C, "HI FREQ", 28, 58, false),
-        (0x6D, "HI Q", 1, 120, false),
+    let eq_knobs: [(usize, &str, &str, i32, i32, bool); 9] = [
+        (0x64, "fx.eq.low_gain", "LO GAIN", 52, 76, true),
+        (0x65, "fx.eq.low_freq", "LO FREQ", 4, 40, false),
+        (0x66, "fx.eq.low_q", "LO Q", 1, 120, false),
+        (0x68, "fx.eq.mid_gain", "MID GN", 52, 76, true),
+        (0x69, "fx.eq.mid_freq", "MID FRQ", 14, 54, false),
+        (0x6A, "fx.eq.mid_q", "MID Q", 1, 120, false),
+        (0x6B, "fx.eq.high_gain", "HI GAIN", 52, 76, true),
+        (0x6C, "fx.eq.high_freq", "HI FREQ", 28, 58, false),
+        (0x6D, "fx.eq.high_q", "HI Q", 1, 120, false),
     ];
     let col9 = content.width() / 9.0;
-    for (i, (idx, lbl, lo, hi, signed)) in eq_knobs.into_iter().enumerate() {
+    for (i, (idx, id, lbl, lo, hi, signed)) in eq_knobs.into_iter().enumerate() {
         let mut v = ed.patch.perf_fx(idx);
         let st = ed.reference.perf_fx(idx);
-        let fmt_db = |x: i32| format!("{:+}dB", x - 64);
-        let fmt: Option<&dyn Fn(i32) -> String> = if signed { Some(&fmt_db) } else { None };
+        let view = Param::by_id(id).and_then(|param| param.view(&ed.patch));
+        let fmt = |x: i32| match &view {
+            _ if signed => format!("{:+}dB", x - 64),
+            Some(view) => view.text(view.index(x as u16)).into_owned(),
+            None => x.to_string(),
+        };
         let cx = x0 + col9 * (i as f32) + (col9 - 76.0) * 0.5;
         let spec = KnobSpec {
             min: lo,
@@ -255,11 +256,11 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             size: KnobSize::Small,
             label: lbl,
             signed,
-            fmt,
+            fmt: Some(&fmt),
         };
         at(
             ui,
-            Rect::from_min_size(Pos2::new(cx, y0 + 506.0), vec2(84.0, 114.0)),
+            Rect::from_min_size(Pos2::new(cx, y0 + 620.0), vec2(84.0, 114.0)),
             |ui| {
                 if byte_knob(ui, &mut v, st, &spec, ("eq", idx)) {
                     let syx = ed.patch.set_perf_fx(idx, v);

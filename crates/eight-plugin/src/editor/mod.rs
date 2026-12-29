@@ -5,6 +5,7 @@
 
 pub mod analyzer;
 pub mod igfx_ui;
+pub mod page_all;
 pub mod page_filter;
 pub mod page_formant;
 pub mod page_fx;
@@ -20,6 +21,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+use eight_core::fs1r_params::{Param, Target};
 use eight_core::patch::EpromCatalog;
 use eight_core::{Fs1rState, PatchFile};
 use nih_plug::prelude::ParamSetter;
@@ -39,8 +41,17 @@ use crate::scale;
 use crate::value_entry;
 use crate::workbench::{self, Workbench};
 
-pub const TAB_NAMES: [&str; 9] = [
-    "HOME", "PROGRAMS", "PARTS", "OPS", "FORMANT", "FILTER", "FX", "ANALYZER", "SETUP",
+pub const TAB_NAMES: [&str; 10] = [
+    "HOME",
+    "PROGRAMS",
+    "PARTS",
+    "OPS",
+    "FORMANT",
+    "FILTER",
+    "FX",
+    "ALL PARAMS",
+    "ANALYZER",
+    "SETUP",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,8 +64,9 @@ pub enum Page {
     Formant = 4,
     Filter = 5,
     Fx = 6,
-    Analyzer = 7,
-    Setup = 8,
+    AllParams = 7,
+    Analyzer = 8,
+    Setup = 9,
 }
 
 impl Page {
@@ -68,7 +80,8 @@ impl Page {
             4 => Self::Formant,
             5 => Self::Filter,
             6 => Self::Fx,
-            7 => Self::Analyzer,
+            7 => Self::AllParams,
+            8 => Self::Analyzer,
             _ => Self::Setup,
         }
     }
@@ -102,6 +115,7 @@ pub struct EditorUi {
     pub active_op: usize,
     pub active_unv: usize,
     pub active_ctrl: usize,
+    pub all_params: page_all::AllParams,
     pub edit_all_ops: bool,
     pub igfx: igfx_ui::IgfxUiState,
     pub prog_source: usize,
@@ -154,6 +168,7 @@ impl EditorUi {
             active_op: 0,
             active_unv: 0,
             active_ctrl: 0,
+            all_params: page_all::AllParams::default(),
             edit_all_ops: false,
             igfx: igfx_ui::IgfxUiState::from_bytes(
                 crate::igfx::MODEL_BYTES,
@@ -215,18 +230,7 @@ impl EditorUi {
         if !changed {
             return;
         }
-        if scope == 0 || scope == 3 {
-            // Load with zeroed FX types first, then push FX type-change SysEx so FSVR's
-            // `Effects::sync` populates authentic YSS236 ROM defaults (identical to `igfx_harness.rs`).
-            self.params.store_patch(&self.patch);
-            let cleared = eight_core::igfx_map::state_with_zeroed_fx_types(&self.patch);
-            self.shared.push_state(&cleared);
-            for msg in eight_core::igfx_map::fx_sync_sysex(&self.patch) {
-                self.shared.send_sysex(&msg);
-            }
-        } else {
-            self.persist_and_push_full();
-        }
+        self.persist_and_push_full();
     }
 
     pub fn persist_patch(&self) {
@@ -268,7 +272,11 @@ impl EditorUi {
 
     pub fn load_template(&mut self, idx: usize) {
         self.selected_prog = idx % Fs1rState::INIT_TEMPLATE_COUNT;
-        self.take_loaded(Fs1rState::init_template(idx));
+        // A patch has no system settings, so they stay as they are.
+        self.take_loaded(Fs1rState {
+            sys: self.patch.sys,
+            ..Fs1rState::init_template(idx)
+        });
     }
 
     pub fn load_rom_performance(&mut self, index: usize) {
@@ -320,6 +328,15 @@ impl EditorUi {
         self.bench().param(&mut patch, &syx);
         self.patch = patch;
         self.send_sysex_and_persist(&syx);
+    }
+
+    /// Change a parameter that makes the engine load something, and take that over into the patch.
+    pub fn change_and_load(&mut self, param: &Param, at: Target, value: u16) -> [u8; 10] {
+        let mut patch = self.patch.clone();
+        let syx = patch.set_param(param, at, value);
+        self.bench().param(&mut patch, &syx);
+        self.patch = patch;
+        syx
     }
 
     /// Rename the performance and the active part's voice, without cutting held notes.
@@ -635,6 +652,7 @@ impl EditorUi {
                     Page::Formant => page_formant::show(self, ui, content),
                     Page::Filter => page_filter::show(self, ui, content),
                     Page::Fx => page_fx::show(self, ui, content, setter),
+                    Page::AllParams => page_all::show(self, ui, content),
                     Page::Analyzer => {
                         self.analyzer.show(ui, plate, &self.shared.analyzer);
                     }
@@ -643,7 +661,7 @@ impl EditorUi {
 
                 // ---- Bottom Tab Bar (80 px) ----
                 at(ui, metrics::tabbar_rect(screen), |ui| {
-                    ui.add(TabBar::new(&mut self.page, &TAB_NAMES).spread(Spread::Cells));
+                    ui.add(TabBar::new(&mut self.page, &TAB_NAMES).spread(Spread::Edges));
                 });
 
                 // ---- Bottom-Right Aspect-Locked Resize Grip ----

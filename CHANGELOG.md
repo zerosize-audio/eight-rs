@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **ALL PARAMS** page: every parameter of the FS1R, system settings and controllers included, with a search field.
+- **FX** shows all settings of the chosen reverb, variation and insertion effect, by name and in their units. The master EQ shows Hz and Q.
+
+### Changed
+
+- **RANDOM** sets 712 parameters instead of 263, among them velocity and key scaling, the noise operators' envelopes, formant and FM control, and every setting of the effects. It has 128 new starting sounds for each of the 17 types, and comes back to one only after it has played them all. It leaves the channels, note limits, volume, pan, controllers and the formant sequence as they are.
+
+### Fixed
+
+- The Init patches had their effects at the lowest settings, for example a 0.3 s hall and a delay without delay time. They now have the settings that the FS1R gives these effects.
+- Edits reach the sound engine whatever the FS1R's device number is.
+
 ## [0.1.2] - 2026-12-28
 
 ### Added

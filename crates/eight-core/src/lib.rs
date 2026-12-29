@@ -6,6 +6,7 @@
 
 pub mod dac;
 pub mod ffi;
+pub mod fs1r_params;
 pub mod igfx_map;
 pub mod patch;
 pub mod patch_file;

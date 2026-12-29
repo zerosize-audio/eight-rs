@@ -7,10 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use eight_core::igfx_map::{
-    IGFX_PARAM_COUNT, IGFX_SCOPE_FILTER, IGFX_SCOPE_FX, IGFX_SCOPE_OPS, extract_igfx_params,
-    sync_fx_type_defaults,
-};
+use eight_core::igfx_map::{IGFX_PARAM_COUNT, extract_igfx_params, scope_range};
 use eight_core::{Fs1rState, FsvrDevice};
 use eight_plugin::editor::EditorUi;
 use eight_plugin::engine::Shared;
@@ -70,11 +67,8 @@ fn scope_isolation_respects_ops_filter_fx_boundaries() {
     let model = IgfxModel::load_embedded();
     let mut rng = IgfxRng::new(0x1234_5678_9ABC_DEF0);
 
-    for (scope_id, range) in [
-        (1u8, IGFX_SCOPE_OPS),
-        (2u8, IGFX_SCOPE_FILTER),
-        (3u8, IGFX_SCOPE_FX),
-    ] {
+    for scope_id in 1..=3 {
+        let range = scope_range(scope_id);
         let mut patch = Fs1rState::init_template(0);
         let before = extract_igfx_params(&patch, 0);
         let changed = apply_igfx_to_patch(
@@ -128,7 +122,7 @@ fn all_17_categories_render_usable_audio_on_real_fsvr() {
             eight_core::igfx_map::apply_igfx_params_scoped(&mut patch, 0, &vals, 0);
 
             dev.all_notes_off();
-            sync_fx_type_defaults(&mut dev, &patch);
+            dev.set_state(&patch);
             for _ in 0..8 {
                 dev.process(&mut l, &mut r);
             }
@@ -195,6 +189,93 @@ fn all_17_categories_render_usable_audio_on_real_fsvr() {
         overall_rate >= 0.85,
         "Rust-generated real-FSVR overall usability too low: {overall_rate:.3} (min_cat={min_cat_usable}/{samples_per_cat})"
     );
+}
+
+/// What is left above 150 Hz half a second to a second into a held note, in dB against the hit.
+fn layer_under_hit(patch: &Fs1rState) -> f32 {
+    const RATE: f32 = 48_000.0;
+    const BLOCK: usize = 480;
+    let mut dev = FsvrDevice::new();
+    dev.set_sample_rate(RATE.into());
+    dev.set_state(patch);
+    let (mut l, mut r) = (vec![0.0_f32; BLOCK], vec![0.0_f32; BLOCK]);
+    for _ in 0..4 {
+        dev.process(&mut l, &mut r);
+    }
+    dev.send_note_on(0, 60, 110);
+
+    // Four one-pole high-passes take a low boom out: a kick may have one.
+    let keep = (-std::f32::consts::TAU * 150.0 / RATE).exp();
+    let mut poles = [0.0_f32; 4];
+    let (mut hit, mut under) = (0.0_f32, vec![]);
+    for block in 0..105 {
+        dev.process(&mut l, &mut r);
+        let (mut all, mut high) = (0.0, 0.0);
+        for x in l.iter().zip(&r).map(|(l, r)| 0.5 * (l + r)) {
+            let y = poles.iter_mut().fold(x, |x, low| {
+                *low = x + (*low - x) * keep;
+                x - *low
+            });
+            all += x * x;
+            high += y * y;
+        }
+        hit = hit.max(all);
+        if block >= 45 {
+            under.push(high);
+        }
+    }
+    let under = under.iter().sum::<f32>() / under.len() as f32;
+    10.0 * (under / hit.max(1e-12) + 1e-12).log10()
+}
+
+#[test]
+fn nothing_sounds_on_under_a_held_kick() {
+    let model = IgfxModel::load_embedded();
+    let mut rng = IgfxRng::new(0x0808_0909);
+    let layers: Vec<f32> = (0..64)
+        .map(|_| {
+            let mut patch = Fs1rState::blank();
+            let vals = model.generate(IgfxCategory::Kick, &mut rng);
+            eight_core::igfx_map::apply_igfx_params_scoped(&mut patch, 0, &vals, 0);
+            layer_under_hit(&patch)
+        })
+        .collect();
+    let heard = layers.iter().filter(|&&db| db > -40.0).count();
+    assert!(heard <= 3, "{heard} of 64 kicks ring on: {layers:.0?}");
+}
+
+#[test]
+fn pitched_sounds_play_the_note_that_was_pressed() {
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../../igfx/param_manifest.json")).unwrap();
+    let params = manifest["params"].as_array().unwrap();
+    assert_eq!(params.len(), IGFX_PARAM_COUNT);
+    let index = |id: &str| params.iter().position(|p| p["id"] == id).unwrap();
+    let shifts = [index("part.note_shift"), index("voice.note_shift")];
+    let settles = index("voice.peg.l3");
+
+    let model = IgfxModel::load_embedded();
+    let mut rng = IgfxRng::new(0x0440_0440);
+    for cat in [
+        IgfxCategory::Synth,
+        IgfxCategory::Bass,
+        IgfxCategory::Pad,
+        IgfxCategory::Lead,
+        IgfxCategory::Keys,
+    ] {
+        let current = extract_igfx_params(&Fs1rState::init_template(0), 0);
+        for amount in [1.0, 0.5] {
+            let off = (0..512)
+                .map(|_| model.generate_blended(cat, amount, 0, &current, &mut rng))
+                .filter(|vals| {
+                    // Whole octaves, and a pitch envelope that ends at no shift.
+                    shifts.iter().any(|&i| vals[i] % 12.0 != 0.0)
+                        || (vals[settles] - 50.0).abs() > 1.0
+                })
+                .count();
+            assert_eq!(off, 0, "{cat:?} sounds out of tune at amount {amount}");
+        }
+    }
 }
 
 #[derive(Deserialize)]
