@@ -198,7 +198,7 @@ fn every_voice_of_a_bank_goes_into_the_active_part() {
         assert_eq!(rig.ed.patch.voices[1], voices[0], "the first one loads");
         assert_eq!(
             rig.ed.status_msg.as_deref(),
-            Some("LOADED Voice 2 (1 OF 3 IN bank.syx)")
+            Some("ALL 3 PATCHES OF bank.syx ARE LISTED · CLICK ONE TO LOAD IT · NOW: Voice 2")
         );
         for i in [2, 1, 0] {
             assert!(rig.ed.load_file_entry(i));
@@ -207,6 +207,8 @@ fn every_voice_of_a_bank_goes_into_the_active_part() {
             assert_eq!(rig.ed.patch.voices[1], voices[i]);
             assert_eq!(rig.ed.patch.voices[0], first_part);
             assert_eq!(rig.ed.file.as_ref().unwrap().loaded, Some(i));
+            let told = format!("LOADED Voice {} · PATCH {} OF 3 IN bank.syx", i + 2, i + 1);
+            assert_eq!(rig.ed.status_msg, Some(told));
         }
         assert!(!rig.ed.load_file_entry(3));
         rig.ed.undo();

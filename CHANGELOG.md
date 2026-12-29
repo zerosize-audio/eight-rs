@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [Unreleased]
+
+### Changed
+
+- After **IMPORT .SYX** of a bank, the status line says that all its patches are listed and that a click loads one. It said "1 OF 256", which read as if only the first one had loaded. An import on **SETUP** now goes to the list in **PROGRAMS**.
+
 ## [0.1.2] - 2026-12-28
 
 ### Added

@@ -351,7 +351,8 @@ impl EditorUi {
         }
     }
 
-    /// Open a `.syx` file and load its first patch. A file with more of them is listed in PROGRAMS.
+    /// Open a `.syx` file and load its first patch. A file with more of them comes up as a list in
+    /// PROGRAMS.
     pub fn import_syx(&mut self, name: &str, data: &[u8]) {
         let patches = PatchFile::read(data);
         let count = patches.entries.len();
@@ -367,6 +368,7 @@ impl EditorUi {
             return;
         }
         if count > 1 {
+            self.page = Page::Programs as usize;
             self.prog_source = page_programs::FILE_SOURCE;
             self.prog_search.clear();
         }
@@ -384,12 +386,19 @@ impl EditorUi {
         if let (Some(entry), Some(done)) = (entry, done) {
             self.take_loaded(patch);
             let name = &file.patches.item(entry).name;
-            let place = match file.patches.entries.len() {
-                1 => format!("LOADED {name} FROM {}", file.name),
-                count => format!("LOADED {name} ({} OF {count} IN {})", index + 1, file.name),
+            let bank = &file.name;
+            let place = match (file.patches.entries.len(), file.loaded) {
+                (1, _) => format!("LOADED {name} FROM {bank}"),
+                // "1 OF 256" would read as if the other 255 hadn't loaded.
+                (count, None) => format!(
+                    "ALL {count} PATCHES OF {bank} ARE LISTED · CLICK ONE TO LOAD IT · NOW: {name}"
+                ),
+                (count, Some(_)) => {
+                    format!("LOADED {name} · PATCH {} OF {count} IN {bank}", index + 1)
+                }
             };
             self.status_msg = Some(if done.incomplete {
-                format!("{place} · SOME OF ITS VOICES OR ITS FSEQ AREN'T IN THE FILE OR AN EPROM")
+                format!("{place} · SOME OF ITS VOICES OR ITS FSEQ ARE MISSING")
             } else {
                 place
             });
