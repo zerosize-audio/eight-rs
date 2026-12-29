@@ -14,7 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- **RANDOM** makes a whole new sound with a small neural network inside the plugin. Before, it moved some 50 settings by chance. It now sets 712 parameters, among them velocity and key scaling, the noise operators, formant and FM control, and every setting of the effects. Each type has 128 starting sounds, varied every time, and none comes back before all have been played. The channels, note limits, volume, pan, controllers and the formant sequence stay as they are.
+- **RANDOM** makes a whole new sound with a small neural network inside the plugin. Before, it moved some 50 settings by chance. It now sets 712 parameters, among them velocity and key scaling, the noise operators, formant and FM control, and every setting of the effects. Each type has up to 128 starting sounds, varied every time, and none comes back before all have been played. The volume, pan and controllers stay as they are. A whole new sound, with **AMOUNT** at 100% and **SCOPE** on ALL, turns the other parts and the formant sequence off and opens the part's key and velocity range, on the performance's MIDI channel.
 - **AMOUNT** starts at 100% instead of 30%. Lower values keep more of the current patch.
 - After **IMPORT .SYX** of a bank, the status line says that all its patches are listed and that a click loads one. It said "1 OF 256", which read as if only the first one had loaded. An import on **SETUP** now goes to the list in **PROGRAMS**.
 

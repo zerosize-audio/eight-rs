@@ -1,6 +1,6 @@
 The next release of eight-rs makes **RANDOM** play finished sounds of the kind you ask for, and puts every FS1R parameter within reach.
 
-- **RANDOM** makes a whole new sound with a small neural network inside the plugin. It works offline. **TYPE** says what you want: a bass, a pad, a kick, something weird or one of 12 others, or anything at all. **AMOUNT** sets how far it moves from the current patch, and **SCOPE** keeps it to the operators, the filter or the effects. **UNDO** takes it back. Volume, pan, MIDI channels, controllers and the formant sequence stay as they are.
+- **RANDOM** makes a whole new sound with a small neural network inside the plugin. It works offline. **TYPE** says what you want: a bass, a pad, a kick, something weird or one of 12 others, or anything at all. **AMOUNT** sets how far it moves from the current patch, and **SCOPE** keeps it to the operators, the filter or the effects. **UNDO** takes it back. Volume, pan and controllers stay as they are. A whole new sound (**AMOUNT** at 100%, **SCOPE** on ALL) turns the other parts and the formant sequence off, so the old sound doesn't play on under it.
 - **ALL PARAMS** is a new page with every parameter of the FS1R, and a search field.
 - **FX** shows all settings of the chosen effects, by name and in their units.
 - The Init patches sound different: their effects had been at the lowest settings, and now have the ones that the FS1R gives them. Patches you saved stay as they were.

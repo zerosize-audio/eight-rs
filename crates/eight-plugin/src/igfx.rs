@@ -29,6 +29,14 @@ pub const MODEL_BYTES: &[u8] = include_bytes!("../assets/igfx-eight.igfx");
 /// Expected FNV-1a 64-bit schema hash matching `igfx/param_manifest.json`.
 pub const EXPECTED_SCHEMA_HASH: u64 = IGFX_SCHEMA_HASH;
 
+/// Where the last level of the pitch envelope is among the parameters: held notes stay there.
+static PITCH_SETTLES: LazyLock<usize> = LazyLock::new(|| {
+    SLOTS
+        .iter()
+        .position(|slot| slot.param.id == "voice.peg.l3")
+        .expect("the presets have a pitch envelope")
+});
+
 /// Where the note shifts of the part and of the voice are among the parameters.
 static NOTE_SHIFTS: LazyLock<[usize; 2]> = LazyLock::new(|| {
     ["part.note_shift", "voice.note_shift"].map(|id| {
@@ -37,6 +45,26 @@ static NOTE_SHIFTS: LazyLock<[usize; 2]> = LazyLock::new(|| {
             .position(|slot| slot.param.id == id)
             .expect("the presets have both note shifts")
     })
+});
+
+/// How far a kick's parameters may go up: every operator starts with the hit and ends in silence, soon
+/// enough for nothing to swell up or ring on under or after it.
+static KICK_LIMITS: LazyLock<Vec<(usize, f32)>> = LazyLock::new(|| {
+    let limit = |id: &str| match id {
+        "part.decay" | "part.release" => Some(64.0), // the middle: as long as the operators say
+        _ => match id.strip_prefix("op.")?.split_once('.')?.1 {
+            "eg_l3" | "eg_l4" => Some(0.0),
+            // A slow start would swell up after the hit.
+            "eg_t1" => Some(25.0),
+            "eg_hold" => Some(5.0),
+            "eg_t2" | "eg_t3" | "eg_t4" => Some(46.0),
+            _ => None,
+        },
+    };
+    let limits = SLOTS.iter().enumerate();
+    limits
+        .filter_map(|(i, slot)| Some((i, limit(slot.param.id)?)))
+        .collect()
 });
 
 /// Magic bytes at offset 0 of every `.igfx` file.
@@ -930,8 +958,10 @@ impl IgfxModel {
         out
     }
 
-    /// Decodes `x1` with the note shifts at whole octaves, as in every pitched sound the model has
-    /// learned. The network can miss by a semitone, which is little to it but not to the ear.
+    /// Decodes `x1` with the note shifts at whole octaves and a pitch envelope that ends at no shift,
+    /// as in every pitched sound the model has learned. The network can miss by a step, which is
+    /// little to it but not to the ear. Kicks
+    /// get [`KICK_LIMITS`] for the same reason.
     fn decode_in_tune(&self, x1: &[f32], category: IgfxCategory) -> Vec<f32> {
         use IgfxCategory::{Ambient, Bass, Keys, Lead, Pad, Sequence, Synth};
         let mut values = self.decode_latent(x1);
@@ -942,6 +972,14 @@ impl IgfxModel {
         };
         for &i in snapped {
             values[i] = (values[i] / 12.0).round() * 12.0;
+        }
+        if matches!(category, Synth | Bass | Pad | Lead | Keys) {
+            values[*PITCH_SETTLES] = 50.0; // no shift
+        }
+        if category == IgfxCategory::Kick {
+            for &(i, limit) in KICK_LIMITS.iter() {
+                values[i] = values[i].min(limit);
+            }
         }
         values
     }
@@ -992,7 +1030,8 @@ impl IgfxModel {
 }
 
 /// Applies one stratified anti-repeat IGFX generation onto `patch` for `part`, respecting
-/// `amount` (`0.0..=1.0`) and `scope_id` (`0=ALL, 1=OPS, 2=FILTER, 3=FX`).
+/// `amount` (`0.0..=1.0`) and `scope_id` (`0=ALL, 1=OPS, 2=FILTER, 3=FX`). A whole new sound, at full
+/// amount in all scopes, turns the other parts off, or the old sound would play on under it.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_igfx_to_patch_stratified(
     model: &IgfxModel,
@@ -1011,6 +1050,9 @@ pub fn apply_igfx_to_patch_stratified(
     let blended =
         model.generate_blended_stratified(category, amount, scope_id, &current, deck, rng);
     apply_igfx_params_scoped(patch, part, &blended, scope_id);
+    if scope_id == 0 && amount >= 0.999 {
+        patch.solo_part(part);
+    }
     true
 }
 
@@ -1031,6 +1073,9 @@ pub fn apply_igfx_to_patch(
     let current = extract_igfx_params(patch, part);
     let blended = model.generate_blended(category, amount, scope_id, &current, rng);
     apply_igfx_params_scoped(patch, part, &blended, scope_id);
+    if scope_id == 0 && amount >= 0.999 {
+        patch.solo_part(part);
+    }
     true
 }
 

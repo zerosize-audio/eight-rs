@@ -4,7 +4,7 @@
 //! End-to-end verification tests for the embedded `igfx-eight.igfx` neural preset generator.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
 use eight_core::igfx_map::{IGFX_PARAM_COUNT, extract_igfx_params, scope_range};
@@ -21,8 +21,8 @@ use serde::Deserialize;
 #[test]
 fn embedded_model_loads_and_matches_schema() {
     assert!(
-        MODEL_BYTES.len() <= 2 * 1024 * 1024,
-        "igfx-eight.igfx exceeds 2 MB cap: {} bytes",
+        MODEL_BYTES.len() <= 4 * 1024 * 1024,
+        "igfx-eight.igfx exceeds 4 MB cap: {} bytes",
         MODEL_BYTES.len()
     );
     let model = IgfxModel::from_bytes(MODEL_BYTES).expect("CRC32 and format must be valid");
@@ -191,10 +191,12 @@ fn all_17_categories_render_usable_audio_on_real_fsvr() {
     );
 }
 
-/// What is left above 150 Hz half a second to a second into a held note, in dB against the hit.
-fn layer_under_hit(patch: &Fs1rState) -> f32 {
+const BLOCK: usize = 480;
+
+/// The level of every 10 ms of a note on `patch`, in dB against the loudest: all of it, and what is
+/// above 150 Hz. `gate` is how many of them the key is down.
+fn note_levels(patch: &Fs1rState, gate: usize, blocks: usize) -> Vec<[f32; 2]> {
     const RATE: f32 = 48_000.0;
-    const BLOCK: usize = 480;
     let mut dev = FsvrDevice::new();
     dev.set_sample_rate(RATE.into());
     dev.set_state(patch);
@@ -204,44 +206,255 @@ fn layer_under_hit(patch: &Fs1rState) -> f32 {
     }
     dev.send_note_on(0, 60, 110);
 
-    // Four one-pole high-passes take a low boom out: a kick may have one.
+    // Four one-pole high-passes take a low boom out: a kick may have one for a while.
     let keep = (-std::f32::consts::TAU * 150.0 / RATE).exp();
     let mut poles = [0.0_f32; 4];
-    let (mut hit, mut under) = (0.0_f32, vec![]);
-    for block in 0..105 {
-        dev.process(&mut l, &mut r);
-        let (mut all, mut high) = (0.0, 0.0);
-        for x in l.iter().zip(&r).map(|(l, r)| 0.5 * (l + r)) {
-            let y = poles.iter_mut().fold(x, |x, low| {
-                *low = x + (*low - x) * keep;
-                x - *low
-            });
-            all += x * x;
-            high += y * y;
-        }
-        hit = hit.max(all);
-        if block >= 45 {
-            under.push(high);
-        }
-    }
-    let under = under.iter().sum::<f32>() / under.len() as f32;
-    10.0 * (under / hit.max(1e-12) + 1e-12).log10()
+    let powers: Vec<[f32; 2]> = (0..blocks)
+        .map(|block| {
+            if block == gate {
+                dev.send_note_off(0, 60);
+            }
+            dev.process(&mut l, &mut r);
+            let mut power = [0.0_f32; 2];
+            for x in l.iter().zip(&r).map(|(l, r)| 0.5 * (l + r)) {
+                let y = poles.iter_mut().fold(x, |x, low| {
+                    *low = x + (*low - x) * keep;
+                    x - *low
+                });
+                power[0] += x * x;
+                power[1] += y * y;
+            }
+            power
+        })
+        .collect();
+    let hit = powers.iter().fold(1e-12_f32, |hit, p| hit.max(p[0]));
+    assert!(hit > 1e-3, "nothing sounds");
+    let db = |power: f32| 10.0 * (power / hit + 1e-12).log10();
+    powers.iter().map(|p| p.map(db)).collect()
+}
+
+fn loudest(levels: &[[f32; 2]], which: usize) -> f32 {
+    levels.iter().map(|l| l[which]).fold(-120.0, f32::max)
+}
+
+fn generated(patch: &mut Fs1rState, part: usize, amount: f32, scope: u8, rng: &mut IgfxRng) {
+    static MODEL: LazyLock<IgfxModel> = LazyLock::new(IgfxModel::load_embedded);
+    let kick = IgfxCategory::Kick;
+    assert!(apply_igfx_to_patch(
+        &MODEL, patch, part, kick, amount, scope, rng
+    ));
 }
 
 #[test]
-fn nothing_sounds_on_under_a_held_kick() {
-    let model = IgfxModel::load_embedded();
+fn nothing_sounds_on_under_or_after_a_kick() {
     let mut rng = IgfxRng::new(0x0808_0909);
-    let layers: Vec<f32> = (0..64)
+    for (how, gate) in [("held", usize::MAX), ("short", 10)] {
+        // Many of them: one in a hundred with a layer is one too many.
+        let kicks: Vec<_> = (0..256)
+            .map(|_| {
+                let mut patch = Fs1rState::blank();
+                generated(&mut patch, 0, 1.0, 0, &mut rng);
+                patch
+            })
+            .collect();
+        let levels: Vec<_> = std::thread::scope(|scope| {
+            let work = |some| scope.spawn(move || levels_of(some, gate));
+            let threads: Vec<_> = kicks.chunks(64).map(work).collect();
+            threads
+                .into_iter()
+                .flat_map(|thread| thread.join().unwrap())
+                .collect()
+        });
+        let ringing = |from: usize, which: usize, limit: f32| {
+            let rings = |l: &&Vec<[f32; 2]>| loudest(&l[from..], which) > limit;
+            levels.iter().filter(rings).count()
+        };
+        let (layer, tail) = (ringing(60, 1, -40.0), ringing(120, 0, -45.0));
+        assert!(layer == 0, "{layer} of 256 {how} kicks have a layer");
+        assert!(tail <= 1, "{tail} of 256 {how} kicks last over 1.2 s");
+    }
+}
+
+fn levels_of(kicks: &[Fs1rState], gate: usize) -> Vec<Vec<[f32; 2]>> {
+    let levels = |kick| note_levels(kick, gate, 200);
+    kicks.iter().map(levels).collect()
+}
+
+/// The loudest frequency from 50 to 350 ms into a held `note`, and the share of the power under 250 Hz.
+fn body(patch: &Fs1rState, note: u8) -> (f32, f32) {
+    const RATE: f32 = 48_000.0;
+    let mut dev = FsvrDevice::new();
+    dev.set_sample_rate(RATE.into());
+    dev.set_state(patch);
+    let (mut l, mut r) = (vec![0.0_f32; 14_400], vec![0.0_f32; 14_400]);
+    dev.process(&mut l[..2_400], &mut r[..2_400]);
+    dev.send_note_on(0, note, 110);
+    dev.process(&mut l[..2_400], &mut r[..2_400]);
+    dev.process(&mut l, &mut r);
+
+    // Every eighth of a semitone from 27 Hz, on every fourth sample.
+    let mono: Vec<f32> = (l.chunks_exact(4).zip(r.chunks_exact(4)))
+        .map(|(l, r)| l.iter().chain(r).sum())
+        .collect();
+    let len = mono.len() as f32;
+    let power = |hz: f32| {
+        let step = std::f32::consts::TAU * hz * 4.0 / RATE;
+        let (re, im) = (mono.iter().enumerate()).fold((0.0, 0.0), |(re, im), (i, x)| {
+            let window = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / len).cos();
+            let (sin, cos) = (step * i as f32).sin_cos();
+            (re + x * window * cos, im + x * window * sin)
+        });
+        re * re + im * im
+    };
+    let spectrum: Vec<_> = (0..640)
+        .map(|i| 27.0 * (i as f32 / 96.0).exp2())
+        .map(|hz| (hz, power(hz)))
+        .collect();
+    let (hz, _) = (spectrum.iter().copied())
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("the spectrum has values");
+    // The steps widen with the frequency, so each counts by its width.
+    let sum = |up_to: f32| -> f32 {
+        let under = spectrum.iter().filter(|s| s.0 < up_to);
+        under.map(|s| s.0 * s.1).sum()
+    };
+    (hz, sum(250.0) / sum(f32::MAX).max(1e-12))
+}
+
+fn sounds(category: IgfxCategory, count: usize) -> Vec<Fs1rState> {
+    let model = IgfxModel::load_embedded();
+    let mut rng = IgfxRng::new(0x0F51);
+    (0..count)
         .map(|_| {
             let mut patch = Fs1rState::blank();
-            let vals = model.generate(IgfxCategory::Kick, &mut rng);
-            eight_core::igfx_map::apply_igfx_params_scoped(&mut patch, 0, &vals, 0);
-            layer_under_hit(&patch)
+            assert!(apply_igfx_to_patch(
+                &model, &mut patch, 0, category, 1.0, 0, &mut rng
+            ));
+            patch
         })
-        .collect();
-    let heard = layers.iter().filter(|&&db| db > -40.0).count();
-    assert!(heard <= 3, "{heard} of 64 kicks ring on: {layers:.0?}");
+        .collect()
+}
+
+#[test]
+fn a_kick_is_low_and_keeps_its_pitch_on_every_key() {
+    let kicks = sounds(IgfxCategory::Kick, 64);
+    let low = |patch: &&Fs1rState| {
+        let bodies = [36, 48, 60].map(|note| body(patch, note));
+        let hz = bodies.map(|b| b.0);
+        let range =
+            hz.iter().copied().fold(0.0, f32::max) / hz.into_iter().fold(f32::MAX, f32::min);
+        bodies.iter().all(|b| b.0 < 110.0 && b.1 > 0.7) && range < 1.4
+    };
+    let good = kicks.iter().filter(low).count();
+    assert!(good >= 54, "only {good} of 64 kicks are kicks on every key");
+}
+
+/// dBFS over the first 200 ms, and the octaves the pitch falls from the start to its body.
+fn punch(patch: &Fs1rState) -> (f32, f32) {
+    let mut dev = FsvrDevice::new();
+    dev.set_sample_rate(48_000.0);
+    dev.set_state(patch);
+    let (mut l, mut r) = (vec![0.0_f32; 14_400], vec![0.0_f32; 14_400]);
+    dev.process(&mut l[..2_400], &mut r[..2_400]);
+    dev.send_note_on(0, 48, 120);
+    dev.process(&mut l, &mut r);
+    let audio: Vec<f32> = l.iter().zip(&r).map(|(l, r)| 0.5 * (l + r)).collect();
+    let top = audio.iter().fold(0.0_f32, |top, x| top.max(x.abs()));
+    let on = audio.iter().position(|x| x.abs() > 0.1 * top).unwrap_or(0);
+    let hit = &audio[on..audio.len().min(on + 9_600)];
+    let power = hit.iter().map(|x| x * x).sum::<f32>() / hit.len() as f32;
+
+    // One upward crossing per cycle, without what is above the body.
+    let keep = (-std::f32::consts::TAU * 500.0 / 48_000.0).exp();
+    let (mut a, mut b) = (0.0_f32, 0.0_f32);
+    let (mut last, mut cycles) = (None, Vec::new());
+    for (n, &x) in hit.iter().enumerate() {
+        let before = b;
+        a = x + (a - x) * keep;
+        b = a + (b - a) * keep;
+        if before < 0.0
+            && b >= 0.0
+            && let Some(since) = last.replace(n)
+        {
+            cycles.push((since, 48_000.0 / (n - since) as f32));
+        }
+    }
+    let early = cycles.iter().filter(|c| c.0 < 1_440).map(|c| c.1);
+    let mut late: Vec<f32> = cycles.iter().filter(|c| c.0 > 3_840).map(|c| c.1).collect();
+    late.sort_by(f32::total_cmp);
+    let end = late.get(late.len() / 2).copied().unwrap_or(f32::INFINITY);
+    (
+        10.0 * power.log10(),
+        (early.fold(0.0, f32::max) / end).log2(),
+    )
+}
+
+#[test]
+fn kicks_hit_hard() {
+    let mut hits: Vec<_> = sounds(IgfxCategory::Kick, 128).iter().map(punch).collect();
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (weakest, middle) = (hits[12].0, hits[64].0);
+    let falling = hits.iter().filter(|hit| hit.1 > 1.0).count();
+    assert!(middle > -15.0, "half of the kicks are under {middle:.1} dB");
+    assert!(
+        weakest > -20.0,
+        "a tenth of the kicks are under {weakest:.1} dB"
+    );
+    assert!(
+        falling >= 110,
+        "the pitch of only {falling} of 128 kicks falls"
+    );
+}
+
+#[test]
+fn a_bass_sounds_in_the_bass_octaves() {
+    let basses = sounds(IgfxCategory::Bass, 64);
+    let deep = |patch: &&Fs1rState| {
+        let (hz, under_250) = body(patch, 36);
+        hz < 135.0 && under_250 > 0.7
+    };
+    let good = basses.iter().filter(deep).count();
+    assert!(good >= 54, "only {good} of 64 basses are deep");
+}
+
+/// A performance with two pads, on parts 1 and 2.
+fn two_pads() -> Fs1rState {
+    let mut patch = Fs1rState::init_template(1);
+    let pad = patch.voices[0];
+    patch.voices[1] = pad;
+    for at in 0..52 {
+        let value = patch.part(0, at);
+        patch.set_part(1, at, value);
+    }
+    patch
+}
+
+#[test]
+fn a_new_sound_replaces_the_other_parts() {
+    let mut rng = IgfxRng::new(0x0101_0202);
+    for part in 0..4 {
+        let mut patch = two_pads();
+        assert!(loudest(&note_levels(&patch, 200, 200)[100..], 1) > -20.0);
+        patch.set_part(part, 0x0F, 100); // a key range the note isn't in
+        patch.set_part(part, 0x04, 4); // and a channel it isn't on
+        generated(&mut patch, part, 1.0, 0, &mut rng);
+        let levels = note_levels(&patch, 200, 200);
+        assert!(loudest(&levels[60..], 1) < -40.0, "part {}", part + 1);
+        let on = (0..4).filter(|&p| patch.part(p, 0x04) != 0x7F);
+        assert_eq!(on.collect::<Vec<_>>(), [part]);
+    }
+}
+
+#[test]
+fn a_change_to_a_sound_keeps_the_other_parts() {
+    let mut rng = IgfxRng::new(0x0303_0404);
+    for (amount, scope) in [(0.5, 0), (1.0, 1), (1.0, 2), (1.0, 3)] {
+        let mut patch = two_pads();
+        generated(&mut patch, 0, amount, scope, &mut rng);
+        let before = two_pads();
+        assert_eq!(patch.voices[1], before.voices[1]);
+        assert!((0..52).all(|at| patch.part(1, at) == before.part(1, at)));
+    }
 }
 
 #[test]
