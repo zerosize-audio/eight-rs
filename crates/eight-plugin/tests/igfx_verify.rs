@@ -163,7 +163,7 @@ fn all_17_categories_render_usable_audio_on_real_fsvr() {
                         sl.is_finite() && sr.is_finite(),
                         "non-finite audio in {cat:?}"
                     );
-                    let m = 0.5 * (sl + sr);
+                    let m = f32::midpoint(sl, sr);
                     peak = peak.max(m.abs());
                     sum_sq += f64::from(m) * f64::from(m);
                     n += 1;

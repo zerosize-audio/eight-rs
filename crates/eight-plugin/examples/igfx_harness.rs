@@ -277,10 +277,8 @@ fn dump_eprom_presets(eprom_path: &std::path::Path, out_path: &std::path::Path) 
 /// Preset values (f32) of patches stored as 400 performance and 608 voice bytes each.
 fn encode_states(states: &str, out: &str) {
     let mut values = Vec::new();
-    for bytes in std::fs::read(states)
-        .expect("read the states")
-        .chunks_exact(1008)
-    {
+    let states = std::fs::read(states).expect("read the states");
+    for bytes in states.as_chunks::<1008>().0 {
         let mut state = Fs1rState::blank();
         state.perf.copy_from_slice(&bytes[..400]);
         state.voices[0].copy_from_slice(&bytes[400..]);

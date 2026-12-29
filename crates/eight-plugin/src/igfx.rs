@@ -16,7 +16,7 @@
 )]
 
 use std::fmt;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 use eight_core::Fs1rState;
 use eight_core::igfx_map::{
@@ -389,76 +389,48 @@ struct Matrix {
 }
 
 impl Matrix {
-    #[inline]
     fn matvec_add(&self, x: &[f32], bias: Option<&[f32]>, out: &mut [f32]) {
         debug_assert_eq!(x.len(), self.cols);
         debug_assert_eq!(out.len(), self.rows);
-        let cols = self.cols;
-        let mut r = 0usize;
-        // 4-row register tiling with 4-wide inner chunks: reuses `x` across 4 rows and lets
-        // LLVM emit parallel NEON/SSE/AVX FMA pipelines with zero unsafe code.
-        while r + 4 <= self.rows {
-            let row0 = &self.data[r * cols..(r + 1) * cols];
-            let row1 = &self.data[(r + 1) * cols..(r + 2) * cols];
-            let row2 = &self.data[(r + 2) * cols..(r + 3) * cols];
-            let row3 = &self.data[(r + 3) * cols..(r + 4) * cols];
-
-            let mut s0 = [bias.map_or(0.0, |b| b[r]), 0.0, 0.0, 0.0];
-            let mut s1 = [bias.map_or(0.0, |b| b[r + 1]), 0.0, 0.0, 0.0];
-            let mut s2 = [bias.map_or(0.0, |b| b[r + 2]), 0.0, 0.0, 0.0];
-            let mut s3 = [bias.map_or(0.0, |b| b[r + 3]), 0.0, 0.0, 0.0];
-
-            let mut c = 0usize;
-            while c + 4 <= cols {
-                let x0 = x[c];
-                let x1 = x[c + 1];
-                let x2 = x[c + 2];
-                let x3 = x[c + 3];
-                s0[0] += row0[c] * x0;
-                s0[1] += row0[c + 1] * x1;
-                s0[2] += row0[c + 2] * x2;
-                s0[3] += row0[c + 3] * x3;
-                s1[0] += row1[c] * x0;
-                s1[1] += row1[c + 1] * x1;
-                s1[2] += row1[c + 2] * x2;
-                s1[3] += row1[c + 3] * x3;
-                s2[0] += row2[c] * x0;
-                s2[1] += row2[c + 1] * x1;
-                s2[2] += row2[c + 2] * x2;
-                s2[3] += row2[c + 3] * x3;
-                s3[0] += row3[c] * x0;
-                s3[1] += row3[c + 1] * x1;
-                s3[2] += row3[c + 2] * x2;
-                s3[3] += row3[c + 3] * x3;
-                c += 4;
-            }
-            let mut a0 = (s0[0] + s0[1]) + (s0[2] + s0[3]);
-            let mut a1 = (s1[0] + s1[1]) + (s1[2] + s1[3]);
-            let mut a2 = (s2[0] + s2[1]) + (s2[2] + s2[3]);
-            let mut a3 = (s3[0] + s3[1]) + (s3[2] + s3[3]);
-            while c < cols {
-                let xv = x[c];
-                a0 += row0[c] * xv;
-                a1 += row1[c] * xv;
-                a2 += row2[c] * xv;
-                a3 += row3[c] * xv;
-                c += 1;
-            }
-            out[r] = a0;
-            out[r + 1] = a1;
-            out[r + 2] = a2;
-            out[r + 3] = a3;
-            r += 4;
+        // Rows in groups of 8, so that the additions of one don't wait for each other.
+        let (tiles, rest) = out.as_chunks_mut::<8>();
+        let done = tiles.len() * 8;
+        for (i, tile) in tiles.iter_mut().enumerate() {
+            *tile = self.dot_rows(i * 8, x, bias);
         }
-        while r < self.rows {
-            let row = &self.data[r * cols..(r + 1) * cols];
-            let mut acc = bias.map_or(0.0, |b| b[r]);
-            for (&w, &xv) in row.iter().zip(x.iter()) {
-                acc += w * xv;
-            }
-            out[r] = acc;
-            r += 1;
+        for (i, out) in rest.iter_mut().enumerate() {
+            [*out] = self.dot_rows(done + i, x, bias);
         }
+    }
+
+    /// `N` rows from `first` times `x`. How many rows there are makes no difference to the result.
+    #[inline]
+    fn dot_rows<const N: usize>(&self, first: usize, x: &[f32], bias: Option<&[f32]>) -> [f32; N] {
+        let (x4, x_rest) = x.as_chunks::<4>();
+        let rows: [&[f32]; N] = std::array::from_fn(|i| self.row(first + i));
+        let rows4 = rows.map(|row| &row.as_chunks::<4>().0[..x4.len()]);
+
+        let mut sums = [[0.0_f32; 4]; N];
+        if let Some(bias) = bias {
+            for (sum, &b) in sums.iter_mut().zip(&bias[first..first + N]) {
+                sum[0] = b;
+            }
+        }
+        for (c, x4) in x4.iter().enumerate() {
+            for (sum, row) in sums.iter_mut().zip(&rows4) {
+                let w = &row[c];
+                for lane in 0..4 {
+                    sum[lane] += w[lane] * x4[lane];
+                }
+            }
+        }
+        std::array::from_fn(|i| {
+            let [s0, s1, s2, s3] = sums[i];
+            let tail = &rows[i][x.len() - x_rest.len()..];
+            tail.iter()
+                .zip(x_rest)
+                .fold((s0 + s1) + (s2 + s3), |acc, (w, x)| acc + w * x)
+        })
     }
 
     #[inline]
@@ -481,12 +453,8 @@ struct FlowBlock {
 #[derive(Debug, Clone)]
 pub struct IgfxScratch {
     x: Vec<f32>,
-    tau: Vec<f32>,
-    e_time_h: Vec<f32>,
-    cond: Vec<f32>,
     h: Vec<f32>,
     h_norm: Vec<f32>,
-    film: Vec<f32>,
     h_mod: Vec<f32>,
     ff: Vec<f32>,
     delta: Vec<f32>,
@@ -516,6 +484,8 @@ pub struct IgfxModel {
     blocks: Vec<FlowBlock>,
     out_w: Matrix,
     out_b: Vec<f32>,
+    /// By category: what [`IgfxModel::modulation`] gives at each time the sampler visits.
+    modulations: Vec<OnceLock<Vec<Vec<f32>>>>,
 }
 
 impl IgfxModel {
@@ -659,6 +629,7 @@ impl IgfxModel {
             blocks,
             out_w,
             out_b,
+            modulations: vec![OnceLock::new(); num_categories],
         })
     }
 
@@ -689,65 +660,73 @@ impl IgfxModel {
     pub fn make_scratch(&self) -> IgfxScratch {
         IgfxScratch {
             x: vec![0.0; self.vec_dim],
-            tau: vec![0.0; self.time_dim],
-            e_time_h: vec![0.0; self.hidden_dim],
-            cond: vec![0.0; self.hidden_dim],
             h: vec![0.0; self.hidden_dim],
             h_norm: vec![0.0; self.hidden_dim],
-            film: vec![0.0; 2 * self.hidden_dim],
             h_mod: vec![0.0; self.hidden_dim],
             ff: vec![0.0; self.ff_dim],
             delta: vec![0.0; self.hidden_dim],
         }
     }
 
-    /// Evaluates the velocity network `v_theta(x_t, t, category_id)` into `out_v`.
-    pub fn forward_velocity(
-        &self,
-        x_t: &[f32],
-        t: f32,
-        category_id: usize,
-        scratch: &mut IgfxScratch,
-        out_v: &mut [f32],
-    ) {
-        let cat_id = category_id.min(self.num_categories - 1);
-        let h_dim = self.hidden_dim;
-
+    /// The scales and shifts of every block, one block after the other, for `category_id` at time
+    /// `t`. They don't depend on the noise.
+    fn modulation(&self, category_id: usize, t: f32) -> Vec<f32> {
         // 1. Sinusoidal time embedding
         let half = self.time_dim / 2;
         let denom = (half.saturating_sub(1).max(1)) as f32;
+        let mut tau = vec![0.0; self.time_dim];
         for k in 0..half {
             let freq = (-(10_000.0_f32.ln()) * (k as f32) / denom).exp();
             let angle = t * 1_000.0 * freq;
-            scratch.tau[k] = angle.sin();
-            scratch.tau[half + k] = angle.cos();
+            tau[k] = angle.sin();
+            tau[half + k] = angle.cos();
         }
 
         // 2. Time MLP + Category embedding -> cond
+        let mut e_time_h = vec![0.0; self.hidden_dim];
         self.time_w1
-            .matvec_add(&scratch.tau, Some(&self.time_b1), &mut scratch.e_time_h);
-        for v in &mut scratch.e_time_h {
+            .matvec_add(&tau, Some(&self.time_b1), &mut e_time_h);
+        for v in &mut e_time_h {
             *v = silu(*v);
         }
+        let mut cond = vec![0.0; self.hidden_dim];
         self.time_w2
-            .matvec_add(&scratch.e_time_h, Some(&self.time_b2), &mut scratch.cond);
-        let cat_row = self.cat_emb.row(cat_id);
-        for (cond_v, &cat_v) in scratch.cond.iter_mut().zip(cat_row.iter()) {
+            .matvec_add(&e_time_h, Some(&self.time_b2), &mut cond);
+        for (cond_v, &cat_v) in cond.iter_mut().zip(self.cat_emb.row(category_id)) {
             *cond_v = silu(*cond_v + cat_v);
         }
+
+        let mut film = vec![0.0; self.blocks.len() * 2 * self.hidden_dim];
+        for (block, out) in self
+            .blocks
+            .iter()
+            .zip(film.chunks_exact_mut(2 * self.hidden_dim))
+        {
+            block.film_w.matvec_add(&cond, Some(&block.film_b), out);
+        }
+        film
+    }
+
+    /// Evaluates the velocity network at `x_t` into `out_v`, for the category and time of
+    /// `modulation`.
+    fn forward_velocity(
+        &self,
+        x_t: &[f32],
+        modulation: &[f32],
+        scratch: &mut IgfxScratch,
+        out_v: &mut [f32],
+    ) {
+        let h_dim = self.hidden_dim;
 
         // 3. Input projection
         self.in_w.matvec_add(x_t, Some(&self.in_b), &mut scratch.h);
 
         // 4. AdaLN / FiLM Residual Blocks
-        for block in &self.blocks {
+        for (block, film) in self.blocks.iter().zip(modulation.chunks_exact(2 * h_dim)) {
             rms_norm(&scratch.h, &mut scratch.h_norm);
-            block
-                .film_w
-                .matvec_add(&scratch.cond, Some(&block.film_b), &mut scratch.film);
             for i in 0..h_dim {
-                let gamma = scratch.film[i];
-                let beta = scratch.film[h_dim + i];
+                let gamma = film[i];
+                let beta = film[h_dim + i];
                 scratch.h_mod[i] = scratch.h_norm[i] * (1.0 + gamma) + beta;
             }
             block
@@ -782,21 +761,30 @@ impl IgfxModel {
         let steps = self.flow_steps;
         let dt = 1.0 / (steps as f32);
         let use_midpoint = (self.flags & 1) != 0;
-        let cat_idx = category.index();
+        let evals = if use_midpoint { 2 } else { 1 };
+        let cat_idx = category.index().min(self.num_categories - 1);
+        let modulations = self.modulations[cat_idx].get_or_init(|| {
+            (0..steps)
+                .flat_map(|s| {
+                    let t = (s as f32) * dt;
+                    [t, t + 0.5 * dt].into_iter().take(evals)
+                })
+                .map(|t| self.modulation(cat_idx, t))
+                .collect()
+        });
 
         let mut x_cur = vec![0.0_f32; self.vec_dim];
         let mut v_buf = vec![0.0_f32; self.vec_dim];
         let mut x_mid = vec![0.0_f32; self.vec_dim];
         x_cur.copy_from_slice(z0);
 
-        for s in 0..steps {
-            let t = (s as f32) * dt;
-            self.forward_velocity(&x_cur, t, cat_idx, scratch, &mut v_buf);
+        for step in modulations.chunks_exact(evals) {
+            self.forward_velocity(&x_cur, &step[0], scratch, &mut v_buf);
             if use_midpoint {
                 for i in 0..self.vec_dim {
                     x_mid[i] = x_cur[i] + 0.5 * dt * v_buf[i];
                 }
-                self.forward_velocity(&x_mid, t + 0.5 * dt, cat_idx, scratch, &mut v_buf);
+                self.forward_velocity(&x_mid, &step[1], scratch, &mut v_buf);
             }
             for i in 0..self.vec_dim {
                 x_cur[i] += dt * v_buf[i];
@@ -826,7 +814,7 @@ impl IgfxModel {
         let (rack_key, rest) = rest.split_at_mut(noise::RACK_KEY);
         write_sign_key(noise::SLOT_TAG, slot, slot_key);
         write_sign_key(noise::RACK_TAG, rack, rack_key);
-        for pair in rest[..noise::MACROS].chunks_exact_mut(2) {
+        for pair in rest[..noise::MACROS].as_chunks_mut::<2>().0 {
             let (a, b) = rng.normal_pair();
             pair[0] = a * macro_amount;
             pair[1] = b * macro_amount;
@@ -955,12 +943,12 @@ impl IgfxModel {
             let w = desc.vec_width as usize;
             let val = match desc.kind {
                 ParamKind::Continuous => {
-                    let u = ((x1[off] + 1.0) * 0.5).clamp(0.0, 1.0);
+                    let u = f32::midpoint(x1[off], 1.0).clamp(0.0, 1.0);
                     (desc.min_val + u * (desc.max_val - desc.min_val))
                         .clamp(desc.min_val, desc.max_val)
                 }
                 ParamKind::Integer => {
-                    let u = ((x1[off] + 1.0) * 0.5).clamp(0.0, 1.0);
+                    let u = f32::midpoint(x1[off], 1.0).clamp(0.0, 1.0);
                     (desc.min_val + u * (desc.max_val - desc.min_val))
                         .round()
                         .clamp(desc.min_val, desc.max_val)
@@ -1162,8 +1150,8 @@ impl<'a> Cursor<'a> {
     fn read_f32_vec(&mut self, len: usize) -> Result<Vec<f32>, IgfxError> {
         let raw = self.read_bytes(len * 4)?;
         let mut out = Vec::with_capacity(len);
-        for chunk in raw.chunks_exact(4) {
-            out.push(f32::from_le_bytes(chunk.try_into().unwrap()));
+        for chunk in raw.as_chunks::<4>().0 {
+            out.push(f32::from_le_bytes(*chunk));
         }
         Ok(out)
     }
@@ -1173,14 +1161,14 @@ impl<'a> Cursor<'a> {
         match dtype {
             0 => {
                 let raw = self.read_bytes(rows * cols * 4)?;
-                for chunk in raw.chunks_exact(4) {
-                    data.push(f32::from_le_bytes(chunk.try_into().unwrap()));
+                for chunk in raw.as_chunks::<4>().0 {
+                    data.push(f32::from_le_bytes(*chunk));
                 }
             }
             1 => {
                 let raw = self.read_bytes(rows * cols * 2)?;
-                for chunk in raw.chunks_exact(2) {
-                    data.push(f16_to_f32(u16::from_le_bytes(chunk.try_into().unwrap())));
+                for chunk in raw.as_chunks::<2>().0 {
+                    data.push(f16_to_f32(u16::from_le_bytes(*chunk)));
                 }
             }
             2 => {
@@ -1225,6 +1213,22 @@ mod tests {
     #[test]
     fn crc32_standard_vector() {
         assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn a_used_model_generates_what_a_fresh_one_does() {
+        let used = IgfxModel::load_embedded();
+        for category in IgfxCategory::ALL {
+            let _ = used.generate(category, &mut IgfxRng::new(1));
+        }
+        for category in IgfxCategory::ALL {
+            let fresh = IgfxModel::load_embedded();
+            assert_eq!(
+                used.generate(category, &mut IgfxRng::new(2)),
+                fresh.generate(category, &mut IgfxRng::new(2)),
+                "{category:?}"
+            );
+        }
     }
 
     #[test]
