@@ -113,6 +113,8 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
         ui,
         Rect::from_min_size(Pos2::new(x0, y0 + 54.0), vec2(content.width(), 48.0)),
         |ui| {
+            // The row centres its widgets in this height, so it has to be the tallest one's.
+            ui.spacing_mut().interact_size.y = zerosize_ui::metrics::FIELD_H;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
                 ui.add(Label::caption("FILTER"));

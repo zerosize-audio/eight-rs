@@ -7,6 +7,8 @@
 use crate::sysex::{bulk_dump, param_change};
 
 pub const SYS_LEN: usize = 76;
+/// The device number: 0-15, or 16 for all.
+const SYS_DEVICE: usize = 0x49;
 pub const PERF_LEN: usize = 400;
 pub const PERF_COMMON_LEN: usize = 80;
 pub const PERF_FX_OFFSET: usize = 80;
@@ -100,6 +102,16 @@ impl Fs1rState {
             out.extend_from_slice(&bulk_dump(0x60, 0x00, 0x00, fseq));
         }
         out
+    }
+
+    /// A parameter change addressed to the device number in the system settings. The engine leaves
+    /// out messages for another device, as an FS1R does.
+    pub(crate) fn change(&self, high: u8, mid: u8, low: u8, value: u16) -> [u8; 10] {
+        let mut message = param_change(high, mid, low, value);
+        if self.sys[SYS_DEVICE] < 0x10 {
+            message[2] |= self.sys[SYS_DEVICE];
+        }
+        message
     }
 
     /// Blank valid FS1R state with safe neutral defaults.
@@ -510,7 +522,99 @@ impl Fs1rState {
                 s.set_part(0, 0x13, 30);
             }
         }
+        s.set_default_effects();
         s
+    }
+
+    /// Give the effects that the Init patches use the parameters that the synth sets with their type.
+    fn set_default_effects(&mut self) {
+        let reverb: [u8; 24] = match self.perf_fx(0x58) {
+            1 => [
+                0, 17, 0, 10, 0, 9, 0, 24, 0, 49, 0, 0, 0, 0, 0, 0, 0, 0, 34, 4, 69, 10, 64, 0,
+            ],
+            2 => [
+                0, 27, 0, 10, 0, 28, 0, 6, 0, 46, 0, 0, 0, 0, 0, 0, 0, 0, 28, 3, 100, 10, 64, 0,
+            ],
+            3 => [
+                0, 11, 0, 8, 0, 12, 0, 25, 0, 53, 0, 0, 0, 0, 0, 0, 0, 0, 15, 4, 74, 10, 64, 0,
+            ],
+            4 => [
+                0, 9, 0, 10, 0, 8, 0, 15, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 11, 4, 46, 7, 64, 0,
+            ],
+            6 => [
+                0, 12, 0, 10, 0, 16, 0, 7, 0, 51, 0, 0, 0, 0, 0, 0, 0, 0, 29, 3, 61, 5, 79, 0,
+            ],
+            8 => [
+                0, 15, 0, 5, 0, 7, 0, 6, 0, 54, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 64, 7, 84, 0,
+            ],
+            _ => [0; 24],
+        };
+        let mut variation = [0_u8; 32];
+        let set: &[(usize, u8)] = match self.perf_fx(0x5B) {
+            1 => &[
+                (1, 5),
+                (3, 46),
+                (5, 92),
+                (7, 10),
+                (11, 20),
+                (13, 64),
+                (15, 50),
+                (17, 64),
+                (29, 1),
+            ],
+            2 => &[
+                (1, 15),
+                (3, 25),
+                (5, 94),
+                (7, 102),
+                (11, 28),
+                (13, 64),
+                (15, 46),
+                (17, 64),
+                (29, 1),
+            ],
+            4 => &[(1, 10), (3, 40), (11, 22), (13, 64), (15, 50), (17, 64)],
+            8 => &[(1, 51), (3, 76), (11, 22), (13, 64), (15, 48), (17, 64)],
+            20 => &[
+                (0, 26),
+                (1, 5),
+                (2, 13),
+                (3, 3),
+                (4, 39),
+                (5, 8),
+                (6, 39),
+                (7, 8),
+                (9, 74),
+                (11, 100),
+                (13, 3),
+                (25, 26),
+                (27, 64),
+                (29, 46),
+                (31, 64),
+            ],
+            21 => &[
+                (0, 19),
+                (1, 68),
+                (2, 29),
+                (3, 38),
+                (4, 29),
+                (5, 40),
+                (6, 29),
+                (7, 38),
+                (9, 87),
+                (11, 3),
+                (25, 26),
+                (27, 64),
+                (29, 46),
+                (31, 64),
+            ],
+            _ => &[],
+        };
+        for &(at, value) in set {
+            variation[at] = value;
+        }
+        self.perf[PERF_FX_OFFSET..][..24].copy_from_slice(&reverb);
+        self.perf[PERF_FX_OFFSET + 24..][..32].copy_from_slice(&variation);
     }
 
     // ---- Fseq helpers ----
@@ -577,7 +681,7 @@ impl Fs1rState {
         if idx < PERF_COMMON_LEN {
             self.perf[idx] = v;
         }
-        param_change(0x10, 0x00, idx as u8, u16::from(v))
+        self.change(0x10, 0x00, idx as u8, u16::from(v))
     }
 
     #[must_use]
@@ -593,7 +697,7 @@ impl Fs1rState {
             self.perf[idx] = ((v >> 7) & 0x7F) as u8;
             self.perf[idx + 1] = (v & 0x7F) as u8;
         }
-        param_change(0x10, 0x00, idx as u8, v)
+        self.change(0x10, 0x00, idx as u8, v)
     }
 
     // ---- Performance FX helpers (idx 0..112 maps to 10 00 50..7F then 10 01 00..3F) ----
@@ -612,7 +716,7 @@ impl Fs1rState {
         } else {
             (0x01, (idx - 48) as u8)
         };
-        param_change(0x10, am, al, u16::from(v))
+        self.change(0x10, am, al, u16::from(v))
     }
 
     #[must_use]
@@ -633,7 +737,7 @@ impl Fs1rState {
         } else {
             (0x01, (idx - 48) as u8)
         };
-        param_change(0x10, am, al, v)
+        self.change(0x10, am, al, v)
     }
 
     /// Raw 192-byte Performance Common+FX block expected by `FsvrDevice::effect_filter`/`effect_tail`.
@@ -658,7 +762,7 @@ impl Fs1rState {
         if idx < PART_LEN {
             self.perf[PART_OFFSET + p * PART_LEN + idx] = v;
         }
-        param_change(0x30 + p as u8, 0x00, idx as u8, u16::from(v))
+        self.change(0x30 + p as u8, 0x00, idx as u8, u16::from(v))
     }
 
     // ---- Voice Common helpers (part 0..4, idx 0..112 -> ah = 0x40+part) ----
@@ -698,7 +802,7 @@ impl Fs1rState {
         if idx < VOICE_COMMON_LEN {
             self.voices[p][idx] = v;
         }
-        param_change(0x40 + p as u8, 0x00, idx as u8, u16::from(v))
+        self.change(0x40 + p as u8, 0x00, idx as u8, u16::from(v))
     }
 
     // ---- Operator helpers (part 0..4, op 0..8, idx 0..62 -> ah = 0x60+part, am = op) ----
@@ -718,7 +822,7 @@ impl Fs1rState {
         if idx < OP_LEN {
             self.voices[p][VOICE_COMMON_LEN + o * OP_LEN + idx] = v;
         }
-        param_change(0x60 + p as u8, o as u8, idx as u8, u16::from(v))
+        self.change(0x60 + p as u8, o as u8, idx as u8, u16::from(v))
     }
 
     #[must_use]

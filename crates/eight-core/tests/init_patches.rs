@@ -35,7 +35,11 @@ fn hz(note: f64) -> f64 {
 fn init_patches_play_in_tune() {
     for idx in 0..Fs1rState::INIT_TEMPLATE_COUNT {
         let name = Fs1rState::init_template_name(idx);
-        let sound = play(&Fs1rState::init_template(idx), 60);
+        // Without effects, since a chorus makes some partials weaker than others
+        let mut patch = Fs1rState::init_template(idx);
+        patch.set_part(0, 0x12, 0);
+        patch.set_part(0, 0x13, 0);
+        let sound = play(&patch, 60);
         // The bass is an octave down on purpose.
         let wanted = if name == "Deep FM Bass" { 48.0 } else { 60.0 };
         // The strongest partial around the wanted note, in steps of 10 cents
@@ -83,4 +87,35 @@ fn patches_saved_with_the_wrong_master_tuning_are_put_right() {
         Fs1rState::from_sysex_stream(&tuned.to_sysex_stream()),
         Some(tuned)
     );
+}
+
+/// The synth sets an effect's parameters when its type is chosen; the Init patches must have the same.
+#[test]
+fn init_patches_have_the_default_effects() {
+    for idx in 0..Fs1rState::INIT_TEMPLATE_COUNT {
+        let patch = Fs1rState::init_template(idx);
+        let mut dev = FsvrDevice::new();
+        let mut blank = patch.clone();
+        for at in (0..0x58).chain([0x58, 0x5B, 0x5F]) {
+            blank.set_perf_fx(at, 0);
+        }
+        dev.set_state(&blank);
+        let (mut left, mut right) = ([0.0; 256], [0.0; 256]);
+        for at in [0x58, 0x5B, 0x5F] {
+            let message = blank.clone().set_perf_fx(at, patch.perf_fx(at));
+            dev.send_midi(&message);
+            for _ in 0..40 {
+                dev.process(&mut left, &mut right);
+            }
+        }
+        let engine = dev.get_state();
+        for at in 0..0x58 {
+            let name = Fs1rState::init_template_name(idx);
+            assert_eq!(
+                patch.perf_fx(at),
+                engine.perf_fx(at),
+                "{name}, effect byte {at:#x}"
+            );
+        }
+    }
 }

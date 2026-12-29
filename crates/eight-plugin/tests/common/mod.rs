@@ -39,6 +39,7 @@ impl Window {
         self.ctx.run(input, |ctx| self.gui.show(ctx))
     }
 
+    #[allow(dead_code, reason = "not every test clicks")]
     pub fn click(&mut self, pos: Pos2) {
         self.frame(vec![Event::PointerMoved(pos)]);
         for pressed in [true, false] {

@@ -38,8 +38,8 @@ impl BgView {
             3 => Self::Ops,
             4 => Self::Formant,
             5 => Self::Filter,
-            6 => Self::Fx,
-            7 => Self::Analyzer,
+            6 | 7 => Self::Fx,
+            8 => Self::Analyzer,
             _ => Self::Setup,
         }
     }

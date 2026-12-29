@@ -4,7 +4,7 @@
 //! Headless OpenGL 3.2 Core Retina screenshot renderer for **eight-rs**.
 //!
 //! Renders every live page (`home`, `programs`, `parts`, `ops`, `formant`, `filter`, `fx`,
-//! `analyzer`, `setup`) with both the Sculta Yamaha FS1R 3D CAD wireframe (`bg3d.rs`) AND
+//! `all params`, `analyzer`, `setup`) with both the Sculta Yamaha FS1R 3D CAD wireframe (`bg3d.rs`) AND
 //! live FSVR audio driving `ANALYZER`, `OPS` waveform/meters, and `FX` EQ response!
 //!
 //! Usage:
@@ -344,9 +344,11 @@ fn capture_page(
 
 #[cfg(target_os = "macos")]
 fn main() {
-    let out_dir = std::env::args()
-        .nth(1)
+    let args: Vec<String> = std::env::args().collect();
+    let out_dir = args
+        .get(1)
         .map_or_else(|| PathBuf::from("screenshots"), PathBuf::from);
+    let igfx_only = args.iter().any(|a| a == "--igfx-only");
     std::fs::create_dir_all(&out_dir).expect("create out dir");
 
     let w = (EDITOR_SIZE.0 as f32 * NATIVE_PPP) as usize;
@@ -397,9 +399,34 @@ fn main() {
         (Page::Formant, "05_formant.png"),
         (Page::Filter, "06_filter.png"),
         (Page::Fx, "07_fx.png"),
-        (Page::Analyzer, "08_analyzer.png"),
-        (Page::Setup, "09_setup.png"),
+        (Page::AllParams, "08_all_params.png"),
+        (Page::Analyzer, "09_analyzer.png"),
+        (Page::Setup, "10_setup.png"),
     ];
+
+    if igfx_only {
+        snap.set_page(Page::Home);
+        capture_page(&mut gl, &ctx, &mut snap, &out_dir, "01_home.png", 1.0);
+        snap.editor.igfx.category = eight_plugin::igfx::IgfxCategory::Bass;
+        zerosize_ui::Stepper::set_list_open(
+            &ctx,
+            eight_plugin::editor::igfx_ui::CAT_STEPPER_SALT,
+            true,
+        );
+        capture_page(
+            &mut gl,
+            &ctx,
+            &mut snap,
+            &out_dir,
+            "01b_home_igfx_popover.png",
+            1.6,
+        );
+        println!(
+            "Captured HOME + IGFX Popover screenshots in {}",
+            out_dir.display()
+        );
+        return;
+    }
 
     for (idx, (page, file)) in pages.iter().enumerate() {
         snap.set_page(*page);
@@ -419,7 +446,7 @@ fn main() {
     }
 
     println!(
-        "All 9 Retina OpenGL screenshots captured in {}",
+        "All 10 Retina OpenGL screenshots captured in {}",
         out_dir.display()
     );
 }

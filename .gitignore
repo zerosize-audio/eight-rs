@@ -3,6 +3,7 @@
 **/target/
 /build/
 /screenshots/
+/.igfx-factory/
 *.log
 
 # Quarantined user firmware / ROMs / SysEx banks (NEVER commit copyrighted vendor data)

@@ -5,18 +5,15 @@
 //! and 8 DAW-automatable Master Performance Encoders (`E1–E8`).
 
 use eight_core::Fs1rState;
+use eight_core::igfx_map::IGFX_SCOPES;
 use eight_core::sysex::{CATEGORIES, FILTER_TYPES, REVERB_TYPES};
 use nih_plug::prelude::ParamSetter;
 use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
 use zerosize_ui::{
-    AmountSlider, Button, Icon, KnobSize, Label, Node, NodeLayout, NodeState, Segment, Step, entry,
-    patch_stepper, rule, signal_chain,
+    KnobSize, Label, Node, NodeLayout, NodeState, Step, patch_stepper, rule, signal_chain,
 };
 
-use super::{EditorUi, Page, at, daw_knob, next_rand};
-use crate::value_entry;
-
-const SCOPES: [&str; 4] = ["ALL", "OPS", "FILTER", "FX"];
+use super::{EditorUi, Page, at, daw_knob, igfx_ui};
 
 pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&ParamSetter<'_>>) {
     let x0 = content.left();
@@ -83,7 +80,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
 
     at(
         ui,
-        Rect::from_min_size(Pos2::new(560.0, y0 + 14.0), vec2(660.0, 210.0)),
+        Rect::from_min_size(Pos2::new(518.0, y0 + 14.0), vec2(722.0, 210.0)),
         |ui| {
             ui.spacing_mut().item_spacing.y = 16.0;
             ui.add(Label::title(if perf_name.is_empty() {
@@ -93,48 +90,18 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             }));
             ui.add(Label::sub(&sub_line).style(zerosize_ui::Type::SUBLABEL));
 
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 20.0;
-                // AmountSlider with universal typed `%` entry + before_press + Alt-click reset
-                let mut pct = (ed.rand_amount * 100.0).round() as i32;
-                let s_resp = ui.add(AmountSlider::new(&mut ed.rand_amount));
-                if let Some(prev) = value_entry::before_press(ui, &s_resp, pct) {
-                    ed.rand_amount = (prev as f32) / 100.0;
-                    pct = prev;
-                }
-                let alt = ui.input(|i| i.modifiers.alt);
-                let amt_key = ui.id().with("home-rand-amount");
-                if s_resp.clicked() && alt {
-                    ed.rand_amount = 0.30;
-                } else if s_resp.double_clicked() && !alt {
-                    entry::open(ui.ctx(), amt_key, format!("{pct}%"));
-                }
-                if let Some(v) = entry::show(ui, amt_key, s_resp.rect, &|t| {
-                    value_entry::read_with_units(t, 0, 100, &|x| format!("{x}%"))
-                }) {
-                    ed.rand_amount = (v.clamp(0, 100) as f32) / 100.0;
-                }
-
-                if ui
-                    .add(
-                        Button::new("RANDOM")
-                            .strong(true)
-                            .icon(Icon::Dice)
-                            .width(146.0),
-                    )
-                    .clicked()
-                {
-                    randomize_patch(ed);
-                }
-                if ui
-                    .add_enabled(!ed.undo_stack.is_empty(), Button::new("UNDO"))
-                    .clicked()
-                {
-                    ed.undo();
-                }
-            });
-
-            ui.add(Segment::new(&mut ed.rand_scope, &SCOPES).caption("SCOPE"));
+            let actions = igfx_ui::draw_igfx_controls(
+                ui,
+                &mut ed.igfx,
+                &IGFX_SCOPES,
+                !ed.undo_stack.is_empty(),
+            );
+            if actions.generate {
+                ed.apply_igfx();
+            }
+            if actions.undo {
+                ed.undo();
+            }
         },
     );
 
@@ -286,64 +253,4 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             },
         );
     }
-}
-
-fn randomize_patch(ed: &mut EditorUi) {
-    ed.push_undo();
-    let amt = ed.rand_amount.clamp(0.05, 1.0);
-    let p = ed.active_part;
-    let scope = ed.rand_scope; // 0=ALL, 1=OPS, 2=FILTER, 3=FX
-
-    let jitter = |cur: u8, lo: i32, hi: i32, seed: &mut u64| -> u8 {
-        let span = ((hi - lo) as f32 * amt).max(1.0);
-        let r = ((next_rand(seed) % 2001) as f32 / 1000.0) - 1.0; // -1..+1
-        (i32::from(cur) + (r * span).round() as i32).clamp(lo, hi) as u8
-    };
-
-    if scope == 0 || scope == 1 {
-        if amt > 0.45 {
-            let alg = (next_rand(&mut ed.rand_seed) % 88) as u8;
-            ed.patch.set_voice(p, 0x2C, alg);
-        }
-        let fb = jitter(ed.patch.voice(p, 0x3D), 0, 7, &mut ed.rand_seed);
-        ed.patch.set_voice(p, 0x3D, fb);
-        for op in 0..8 {
-            let form = jitter(ed.patch.op_bits(p, op, 4, 0, 3), 0, 7, &mut ed.rand_seed);
-            ed.patch.set_op_bits(p, op, 4, 0, 3, form);
-            let coarse = jitter(ed.patch.op(p, op, 1), 1, 14, &mut ed.rand_seed);
-            ed.patch.set_op(p, op, 1, coarse);
-            let det = jitter(ed.patch.op(p, op, 7), 8, 22, &mut ed.rand_seed);
-            ed.patch.set_op(p, op, 7, det);
-            let cur_lvl = ed.patch.op(p, op, 22);
-            if cur_lvl > 0 || amt > 0.6 {
-                let lvl = jitter(cur_lvl.max(40), 35, 99, &mut ed.rand_seed);
-                ed.patch.set_op(p, op, 22, lvl);
-            }
-            let dec = jitter(ed.patch.op(p, op, 17), 18, 75, &mut ed.rand_seed);
-            ed.patch.set_op(p, op, 17, dec);
-        }
-    }
-
-    if scope == 0 || scope == 2 {
-        ed.patch.set_part(p, 0x07, 1);
-        let cut = jitter(ed.patch.voice(p, 0x57), 32, 127, &mut ed.rand_seed);
-        ed.patch.set_voice(p, 0x57, cut);
-        let res = jitter(ed.patch.voice(p, 0x55), 16, 92, &mut ed.rand_seed);
-        ed.patch.set_voice(p, 0x55, res);
-        let feg = jitter(ed.patch.voice(p, 0x64), 32, 108, &mut ed.rand_seed);
-        ed.patch.set_voice(p, 0x64, feg);
-    }
-
-    if scope == 0 || scope == 3 {
-        let rev = (next_rand(&mut ed.rand_seed) % 12) as u8;
-        ed.patch.set_perf_fx(0x58, rev);
-        let rret = jitter(ed.patch.perf_fx(0x5A), 18, 72, &mut ed.rand_seed);
-        ed.patch.set_perf_fx(0x5A, rret);
-        let var = (next_rand(&mut ed.rand_seed) % 12) as u8;
-        ed.patch.set_perf_fx(0x5B, var);
-        let vret = jitter(ed.patch.perf_fx(0x5D), 0, 64, &mut ed.rand_seed);
-        ed.patch.set_perf_fx(0x5D, vret);
-    }
-
-    ed.persist_and_push_full();
 }

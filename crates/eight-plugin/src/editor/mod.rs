@@ -4,6 +4,8 @@
 //! Unified `zerosize-ui` editor for **eight-rs** (Yamaha FS1R on FSVR core).
 
 pub mod analyzer;
+pub mod igfx_ui;
+pub mod page_all;
 pub mod page_filter;
 pub mod page_formant;
 pub mod page_fx;
@@ -19,6 +21,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+use eight_core::fs1r_params::{Param, Target};
 use eight_core::patch::EpromCatalog;
 use eight_core::{Fs1rState, PatchFile};
 use nih_plug::prelude::ParamSetter;
@@ -38,8 +41,17 @@ use crate::scale;
 use crate::value_entry;
 use crate::workbench::{self, Workbench};
 
-pub const TAB_NAMES: [&str; 9] = [
-    "HOME", "PROGRAMS", "PARTS", "OPS", "FORMANT", "FILTER", "FX", "ANALYZER", "SETUP",
+pub const TAB_NAMES: [&str; 10] = [
+    "HOME",
+    "PROGRAMS",
+    "PARTS",
+    "OPS",
+    "FORMANT",
+    "FILTER",
+    "FX",
+    "ALL PARAMS",
+    "ANALYZER",
+    "SETUP",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,8 +64,9 @@ pub enum Page {
     Formant = 4,
     Filter = 5,
     Fx = 6,
-    Analyzer = 7,
-    Setup = 8,
+    AllParams = 7,
+    Analyzer = 8,
+    Setup = 9,
 }
 
 impl Page {
@@ -67,7 +80,8 @@ impl Page {
             4 => Self::Formant,
             5 => Self::Filter,
             6 => Self::Fx,
-            7 => Self::Analyzer,
+            7 => Self::AllParams,
+            8 => Self::Analyzer,
             _ => Self::Setup,
         }
     }
@@ -101,10 +115,9 @@ pub struct EditorUi {
     pub active_op: usize,
     pub active_unv: usize,
     pub active_ctrl: usize,
+    pub all_params: page_all::AllParams,
     pub edit_all_ops: bool,
-    pub rand_amount: f32,
-    pub rand_scope: usize,
-    pub rand_seed: u64,
+    pub igfx: igfx_ui::IgfxUiState,
     pub prog_source: usize,
     pub prog_search: String,
     pub rename_buf: String,
@@ -155,10 +168,12 @@ impl EditorUi {
             active_op: 0,
             active_unv: 0,
             active_ctrl: 0,
+            all_params: page_all::AllParams::default(),
             edit_all_ops: false,
-            rand_amount: 0.30,
-            rand_scope: 0,
-            rand_seed: 0x8F51_8000_1234_5678,
+            igfx: igfx_ui::IgfxUiState::from_bytes(
+                crate::igfx::MODEL_BYTES,
+                Some(crate::igfx::EXPECTED_SCHEMA_HASH),
+            ),
             prog_source: 0,
             prog_search: String::new(),
             rename_buf,
@@ -192,6 +207,30 @@ impl EditorUi {
             self.rename_buf = self.patch.perf_name();
             self.persist_and_push_full();
         }
+    }
+
+    /// Generates a new IGFX preset on the UI thread, blends it according to `amount` and `scope`,
+    /// pushes the prior patch onto `undo_stack`, and dispatches the updated state to FSVR.
+    pub fn apply_igfx(&mut self) {
+        if self.igfx.amount <= 0.0 {
+            return;
+        }
+        self.push_undo();
+        let scope = self.igfx.scope as u8;
+        let changed = crate::igfx::apply_igfx_to_patch_stratified(
+            &self.igfx.model,
+            &mut self.patch,
+            self.active_part,
+            self.igfx.category,
+            self.igfx.amount,
+            scope,
+            &mut self.igfx.deck,
+            &mut self.igfx.rng,
+        );
+        if !changed {
+            return;
+        }
+        self.persist_and_push_full();
     }
 
     pub fn persist_patch(&self) {
@@ -233,7 +272,11 @@ impl EditorUi {
 
     pub fn load_template(&mut self, idx: usize) {
         self.selected_prog = idx % Fs1rState::INIT_TEMPLATE_COUNT;
-        self.take_loaded(Fs1rState::init_template(idx));
+        // A patch has no system settings, so they stay as they are.
+        self.take_loaded(Fs1rState {
+            sys: self.patch.sys,
+            ..Fs1rState::init_template(idx)
+        });
     }
 
     pub fn load_rom_performance(&mut self, index: usize) {
@@ -285,6 +328,15 @@ impl EditorUi {
         self.bench().param(&mut patch, &syx);
         self.patch = patch;
         self.send_sysex_and_persist(&syx);
+    }
+
+    /// Change a parameter that makes the engine load something, and take that over into the patch.
+    pub fn change_and_load(&mut self, param: &Param, at: Target, value: u16) -> [u8; 10] {
+        let mut patch = self.patch.clone();
+        let syx = patch.set_param(param, at, value);
+        self.bench().param(&mut patch, &syx);
+        self.patch = patch;
+        syx
     }
 
     /// Rename the performance and the active part's voice, without cutting held notes.
@@ -609,6 +661,7 @@ impl EditorUi {
                     Page::Formant => page_formant::show(self, ui, content),
                     Page::Filter => page_filter::show(self, ui, content),
                     Page::Fx => page_fx::show(self, ui, content, setter),
+                    Page::AllParams => page_all::show(self, ui, content),
                     Page::Analyzer => {
                         self.analyzer.show(ui, plate, &self.shared.analyzer);
                     }
@@ -617,7 +670,7 @@ impl EditorUi {
 
                 // ---- Bottom Tab Bar (80 px) ----
                 at(ui, metrics::tabbar_rect(screen), |ui| {
-                    ui.add(TabBar::new(&mut self.page, &TAB_NAMES).spread(Spread::Cells));
+                    ui.add(TabBar::new(&mut self.page, &TAB_NAMES).spread(Spread::Edges));
                 });
 
                 // ---- Bottom-Right Aspect-Locked Resize Grip ----
@@ -852,16 +905,6 @@ pub mod snapshot {
             self.editor.show(ctx, None);
         }
     }
-}
-
-/// Simple deterministic xorshift64 for the scoped randomizer.
-pub fn next_rand(seed: &mut u64) -> u64 {
-    let mut x = *seed;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *seed = x;
-    x
 }
 
 /// Helper to render a DAW-bound `IntParam` as a `zerosize_ui::Knob`. The engine gets the value from
