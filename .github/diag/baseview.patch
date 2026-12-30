@@ -1,0 +1,32 @@
+diff --git a/src/macos/window.rs b/src/macos/window.rs
+index 4989e7f..d6c3cdb 100644
+--- a/src/macos/window.rs
++++ b/src/macos/window.rs
+@@ -427,10 +427,14 @@ impl WindowState {
+     }
+ 
+     /// Trigger the event immediately and return the event status.
+-    /// Will panic if `window_handler` is already borrowed (see `trigger_deferrable_event`).
++    /// If `window_handler` is already borrowed, the event waits until that borrow ends, and the status is `Ignored`.
+     pub(super) fn trigger_event(&self, event: Event) -> EventStatus {
+         let mut window = crate::Window::new(Window { inner: &self.window_inner });
+-        let mut window_handler = self.window_handler.borrow_mut();
++        // A run loop inside a frame can bring events (a file dialog takes the focus). They wait then.
++        let Ok(mut window_handler) = self.window_handler.try_borrow_mut() else {
++            self.deferred_events.borrow_mut().push_back(event);
++            return EventStatus::Ignored;
++        };
+         let status = window_handler.on_event(&mut window, event);
+         self.send_deferred_events(window_handler.as_mut());
+         status
+@@ -451,7 +455,9 @@ impl WindowState {
+ 
+     pub(super) fn trigger_frame(&self) {
+         let mut window = crate::Window::new(Window { inner: &self.window_inner });
+-        let mut window_handler = self.window_handler.borrow_mut();
++        let Ok(mut window_handler) = self.window_handler.try_borrow_mut() else {
++            return;
++        };
+         window_handler.on_frame(&mut window);
+         self.send_deferred_events(window_handler.as_mut());
+     }

@@ -16,9 +16,15 @@ H=$PWD
 go() { # name plugin env clicks...
   local n=$1 r=$2 e=$3; shift 3; local c b; c=$(find $r -name '*.clap' | tail -1); b=$(find "$c/Contents/MacOS" -type f | head -1)
   echo "=== $n"; env $e ./host "$b" "$c" "$H/f.bin" "$H/$n" "$@" 2>&1 | grep -vE "^ +[0-9]+: |^ +at |^$" | cut -c1-220; echo "$n EXIT ${PIPESTATUS[0]}"; }
-if [ -n "$NEW" ]; then mkdir new && cp -R "$NEW" new/; go new-inframe new "INFRAME=1 WAIT=8"; go new-nest new NEST=1 1211,923 150,274; go new-plain new A=1 1211,923 150,274; fi
-for r in eight-rs heliosyn vxt; do go $r-inframe $r "INFRAME=1 WAIT=8"; done
-go eight-rs-nest eight-rs NEST=1 1211,923 150,274
+mkdir new helio-new; cp -R "$GITHUB_WORKSPACE/target/bundled/eight-rs.clap" new/; cp -R "$RUNNER_TEMP/heliosyn/target/bundled/heliosyn.clap" helio-new/
+C="1211,923 150,274"
+go eight-old-inframe eight-rs INFRAME=3 $C
+go eight-old-nest eight-rs NEST=1 $C
+go eight-new-inframe new INFRAME=3 $C
+go eight-new-nest new NEST=1 $C
+go eight-new-plain new A=1 $C
+go helio-old-inframe heliosyn "INFRAME=6 WAIT=8"
+go helio-new-inframe helio-new "INFRAME=6 WAIT=8"
 sleep 2
 for f in *-3.png *-4.png; do [ -f "$f" ] && sips -Z 900 -s format jpeg "$f" --out s.jpg >/dev/null && echo "IMG $f $(base64 -i s.jpg | tr -d '\n')"; done
 exit 0

@@ -173,7 +173,7 @@ int main(int argc, char **argv) {
         G->show(P);
         if (pr) { later(1, ^{ probe("editor running"); }); later(2, ^{ dispatch_async(dispatch_get_main_queue(), ^{ probe("editor, main queue"); }); }); }
         if (getenv("NEST")) later(3, ^{ nest_now = true; });
-        if (getenv("INFRAME")) later(6, ^{ NSView *v = [win.contentView hitTest:NSMakePoint(300, 200)]; while (v && !v.registeredDraggedTypes.count) v = v.superview;
+        if (getenv("INFRAME")) later(atof(getenv("INFRAME")), ^{ NSView *v = [win.contentView hitTest:NSMakePoint(300, 200)]; while (v && !v.registeredDraggedTypes.count) v = v.superview;
             LOG("first responder: %d", [win makeFirstResponder:v]); later(.5, ^{ inframe_now = true; }); });
         if (getenv("TIME")) later(6, ^{ dispatch_async(dispatch_get_main_queue(), ^{ NSDate *a = NSDate.date; id p = [NSOpenPanel openPanel]; LOG("TIMED openPanel %s after %.1f s", p ? "ok" : "NULL", -a.timeIntervalSinceNow); }); });
         [win makeKeyAndOrderFront:nil];
