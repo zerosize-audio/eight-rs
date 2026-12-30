@@ -4,7 +4,7 @@
 //! Headless OpenGL 3.2 Core Retina screenshot renderer for **eight-rs**.
 //!
 //! Renders every live page (`home`, `programs`, `parts`, `ops`, `formant`, `filter`, `fx`,
-//! `all params`, `analyzer`, `setup`) with both the Sculta Yamaha FS1R 3D CAD wireframe (`bg3d.rs`) AND
+//! `xmod`, `all params`, `analyzer`, `setup`) with both the Sculta Yamaha FS1R 3D CAD wireframe (`bg3d.rs`) AND
 //! live FSVR audio driving `ANALYZER`, `OPS` waveform/meters, and `FX` EQ response!
 //!
 //! Usage:
@@ -375,6 +375,9 @@ fn main() {
         engine.process_block(&mut l, &mut r);
     }
 
+    // A studio of its own for the XMOD page.
+    engine.join(&params.xmod, zerosize_xmod::Studio::loopback, 512);
+
     let ctx = egui::Context::default();
     zerosize_ui::install(&ctx, fs1r_skin());
     let mut snap = SnapshotGui::new(Arc::clone(&shared), Arc::clone(&params));
@@ -399,9 +402,10 @@ fn main() {
         (Page::Formant, "05_formant.png"),
         (Page::Filter, "06_filter.png"),
         (Page::Fx, "07_fx.png"),
-        (Page::AllParams, "08_all_params.png"),
-        (Page::Analyzer, "09_analyzer.png"),
-        (Page::Setup, "10_setup.png"),
+        (Page::Xmod, "08_xmod.png"),
+        (Page::AllParams, "09_all_params.png"),
+        (Page::Analyzer, "10_analyzer.png"),
+        (Page::Setup, "11_setup.png"),
     ];
 
     if igfx_only {
@@ -442,7 +446,7 @@ fn main() {
     }
 
     println!(
-        "All 10 Retina OpenGL screenshots captured in {}",
+        "All 11 Retina OpenGL screenshots captured in {}",
         out_dir.display()
     );
 }

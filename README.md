@@ -76,6 +76,8 @@ Your DAW project saves the whole edited patch.
 
 - **XMOD** lets the Zerosize synths that run at the same time modulate each other, up to audio rate, also from other tracks. Pick a source and a destination in any of them. eight-rs sends its parts, operators, envelopes, LFOs and formant sequence, and nearly every parameter of the FS1R that is an amount can be moved. A voice's and an operator's parameters move in all four parts at once. The routes are saved in your DAW project.
 
+![The XMOD page](docs/media/xmod.png)
+
 - **ANALYZER** shows the output as a spectrum, an oscilloscope, level meters and stereo correlation.
 
 ![The ANALYZER page](docs/media/analyzer.png)

@@ -663,17 +663,20 @@ impl EditorUi {
                 let prev_aud = audition;
 
                 at(ui, metrics::header_rect(screen), |ui| {
-                    Header::new("EIGHT-RS").status(&status_line).show(
+                    // XMOD's readouts need the room.
+                    let on_xmod = self.page == Page::Xmod as usize;
+                    let status = if on_xmod { "" } else { &status_line };
+                    Header::new("EIGHT-RS").status(status).show(
                         ui,
                         |ui| {
-                            if self.page == Page::Xmod as usize {
+                            if on_xmod {
                                 return self.params.xmod.readouts(ui);
                             }
                             ui.add(Readout::new("PROG", &prog_code));
                             ui.add(Readout::new("VOICES", &voices_txt).accent(voices > 0));
                         },
                         |ui| {
-                            if self.page == Page::Xmod as usize {
+                            if on_xmod {
                                 return self.params.xmod.tools(ui);
                             }
                             if ui.add(Button::new("PANIC")).clicked() {
