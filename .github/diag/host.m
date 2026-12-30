@@ -85,6 +85,23 @@ static void click(double x, double y, double scale) {
     later(.2, ^{ [v mouseDown:ev(NSEventTypeLeftMouseDown)]; });
     later(.4, ^{ [v mouseUp:ev(NSEventTypeLeftMouseUp)]; });
 }
+// What AppKit asks of a drag source when a file is dropped.
+@interface FakeDrag : NSObject { @public NSPasteboard *pb; } @end
+@implementation FakeDrag
+- (NSPasteboard *)draggingPasteboard { return pb; }
+- (NSPoint)draggingLocation { return NSMakePoint(300, 200); }
+- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationEvery; }
+- (NSWindow *)draggingDestinationWindow { return win; }
+- (NSInteger)draggingSequenceNumber { return 1; }
+@end
+static void drop(NSString *file) {
+    NSView *v = [win.contentView hitTest:NSMakePoint(300, 200)];
+    while (v && !v.registeredDraggedTypes.count) v = v.superview;
+    FakeDrag *d = [FakeDrag new]; d->pb = [NSPasteboard pasteboardWithUniqueName];
+    [d->pb declareTypes:@[NSFilenamesPboardType] owner:nil]; [d->pb setPropertyList:@[file] forType:NSFilenamesPboardType];
+    id s = d; LOG("drop on %s: entered %lu", v ? class_getName(v.class) : "nothing", (unsigned long)[v draggingEntered:s]);
+    if ([v prepareForDragOperation:s]) LOG("performed %d", [v performDragOperation:s]);
+}
 static void probe(const char *when) {
     @try {
         NSOpenPanel *a = [NSOpenPanel openPanel];
@@ -163,6 +180,8 @@ int main(int argc, char **argv) {
                 if (p) { NSEvent *k = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:p.windowNumber context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36]; [NSApp postEvent:k atStart:NO]; } });
             t += 14;
         }
+        if (getenv("DROP")) { later(t, ^{ drop(file); }); t += 3; }
+        if (getenv("WAIT")) t += atof(getenv("WAIT"));
         later(t + 2, ^{
             shot([pre stringByAppendingString:@"-4.png"]);
             LOG("SURVIVED");

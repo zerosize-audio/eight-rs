@@ -16,4 +16,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - run: bash .github/diag/panel.sh
+        with: { submodules: recursive }
+      - run: rustup toolchain install 1.101.0 --profile minimal && rustup default 1.101.0
+      - run: cargo test -p eight-plugin --lib --locked mac_dialog
+      - run: CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo xtask bundle eight-plugin --release --locked
+      - run: bash .github/diag/run.sh
