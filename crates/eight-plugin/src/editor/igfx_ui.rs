@@ -8,7 +8,7 @@
 //!   Row 2: `TYPE  [ < RANDOM > v ]      SCOPE  ALL | OPS | FILTER | FX`
 //!
 //! Uses `zerosize_ui::Stepper::list` (backed by `zerosize_ui::PopupList`) for the native
-//! UI-kit 17-category dropdown with chevron stepping, wheel, Alt-click reset to `RANDOM`,
+//! UI-kit 17-category dropdown with chevron stepping, wheel, Alt-click reset to `SYNTH`,
 //! double-click typed search, and foreground multi-column popup selection.
 
 use nih_plug_egui::egui::{Align, Layout, Rect, Ui, pos2, vec2};
@@ -44,7 +44,7 @@ impl IgfxUiState {
         let deck = IgfxDeck::new(&mut rng);
         Self {
             model,
-            category: IgfxCategory::Random,
+            category: IgfxCategory::Synth,
             amount: 1.0,
             scope: 0,
             rng,
@@ -133,7 +133,7 @@ pub fn draw_igfx_controls(
             let cat_resp = ui.add(
                 Stepper::new(&mut cat_i, 0..=((NUM_CATEGORIES - 1) as i32))
                     .wrap(true)
-                    .default(IgfxCategory::Random.index() as i32)
+                    .default(IgfxCategory::Synth.index() as i32)
                     .accent(state.category != IgfxCategory::Random)
                     .format(&fmt_cat)
                     .id_salt(CAT_STEPPER_SALT)
@@ -149,7 +149,7 @@ pub fn draw_igfx_controls(
                 }
             }
             if cat_resp.secondary_clicked() {
-                state.category = IgfxCategory::Random;
+                state.category = IgfxCategory::Synth;
                 Stepper::set_list_open(ui.ctx(), CAT_STEPPER_SALT, false);
             }
 

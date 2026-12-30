@@ -765,6 +765,24 @@ impl Fs1rState {
         self.change(0x30 + p as u8, 0x00, idx as u8, u16::from(v))
     }
 
+    /// Let only `part` sound, on the performance's channel, every key and every velocity, without a
+    /// formant sequence. Parts turned off keep their bank and voice, as with the switch on the PARTS
+    /// page.
+    pub fn solo_part(&mut self, part: usize) {
+        const OFF: u8 = 0x7F;
+        for other in (0..4).filter(|&p| p != part) {
+            self.set_part(other, 0x04, OFF);
+        }
+        // The performance's channel: in some, such as drum kits, every part has its own.
+        self.set_part(part, 0x03, OFF);
+        self.set_part(part, 0x04, 0x10);
+        self.set_part(part, 0x01, self.part(part, 0x01).max(1)); // a bank, or the part is off
+        for (limit, open) in [(0x0F, 0), (0x10, 127), (0x2A, 1), (0x2B, 127)] {
+            self.set_part(part, limit, open);
+        }
+        self.set_perf_c(0x15, 0);
+    }
+
     // ---- Voice Common helpers (part 0..4, idx 0..112 -> ah = 0x40+part) ----
     #[must_use]
     pub fn voice_name(&self, part: usize) -> String {

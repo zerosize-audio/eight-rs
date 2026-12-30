@@ -8,13 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- **TYPE** on **HOME** says what **RANDOM** should make: one of 16 kinds of sound, such as a bass, a pad or a kick, or anything at all.
+- **TYPE** on **HOME** says what **RANDOM** should make: one of 16 kinds of sound, such as a bass, a pad or a kick, or anything at all. A bass sounds an octave under the key, and **AUDITION** plays it an octave lower. **SEQUENCE** makes tight sounds to play sequences with, without a rhythm of their own. **TYPE** starts on **SYNTH**.
 - **ALL PARAMS** page: every parameter of the FS1R, system settings and controllers included, with a search field.
 - **FX** shows all settings of the chosen reverb, variation and insertion effect, by name and in their units. The master EQ shows Hz and Q.
 
 ### Changed
 
-- **RANDOM** makes a whole new sound with a small neural network inside the plugin. Before, it moved some 50 settings by chance. It now sets 712 parameters, among them velocity and key scaling, the noise operators, formant and FM control, and every setting of the effects. Each type has 128 starting sounds, varied every time, and none comes back before all have been played. The channels, note limits, volume, pan, controllers and the formant sequence stay as they are.
+- **RANDOM** makes a whole new sound with a small neural network inside the plugin. Before, it moved some 50 settings by chance. It now sets 712 parameters, among them velocity and key scaling, the noise operators, formant and FM control, and every setting of the effects. Each type has up to 128 starting sounds, varied every time, and none comes back before all have been played. The volume, pan and controllers stay as they are. A whole new sound, with **AMOUNT** at 100% and **SCOPE** on ALL, turns the other parts and the formant sequence off and opens the part's key and velocity range, on the performance's MIDI channel.
 - **AMOUNT** starts at 100% instead of 30%. Lower values keep more of the current patch.
 - After **IMPORT .SYX** of a bank, the status line says that all its patches are listed and that a click loads one. It said "1 OF 256", which read as if only the first one had loaded. An import on **SETUP** now goes to the list in **PROGRAMS**.
 

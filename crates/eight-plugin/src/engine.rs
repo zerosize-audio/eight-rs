@@ -214,6 +214,8 @@ pub struct Shared {
     pub rom_loaded: AtomicBool,
     pub fx_bypass: AtomicBool,
     pub auditioning: AtomicBool,
+    /// AUDITION plays an octave lower, for a bass.
+    pub audition_low: AtomicBool,
     pub midi_rx_count: AtomicU64,
     pub sysex_tx_count: AtomicU64,
 }
@@ -245,6 +247,7 @@ impl Shared {
             rom_loaded: AtomicBool::new(false),
             fx_bypass: AtomicBool::new(false),
             auditioning: AtomicBool::new(false),
+            audition_low: AtomicBool::new(false),
             midi_rx_count: AtomicU64::new(0),
             sysex_tx_count: AtomicU64::new(0),
         }
@@ -490,7 +493,7 @@ impl Engine {
         self.drain_commands();
         self.publish_dump();
 
-        // Optional built-in audition arpeggio (C4 - E4 - G4 - B4 - D5)
+        // Optional built-in audition arpeggio (C4 - E4 - G4 - B4 - D5), or from C3 for a bass
         if self.shared.auditioning.load(Ordering::Relaxed) {
             const RIFF: [u8; 8] = [60, 64, 67, 71, 74, 71, 67, 64];
             let step_len = (self.sample_rate * 0.28) as usize;
@@ -498,7 +501,8 @@ impl Engine {
                 if let Some(prev) = self.audition_held.take() {
                     self.dev.send_note_off(0, prev);
                 }
-                let note = RIFF[self.audition_step % RIFF.len()];
+                let low = self.shared.audition_low.load(Ordering::Relaxed);
+                let note = RIFF[self.audition_step % RIFF.len()] - if low { 12 } else { 0 };
                 self.dev.send_note_on(0, note, 106);
                 self.audition_held = Some(note);
                 self.audition_step = self.audition_step.wrapping_add(1);
