@@ -30,7 +30,8 @@ static id my_init(id self, SEL s, const uint32_t *a) {
 }
 // NOPANEL=n: +[NSOpenPanel openPanel] returns nil from its n-th call on. PICK: the panel picks this file.
 static id (*orig_open)(id, SEL); static int nopanel, opened;
-static id my_open(id c, SEL s) { opened++; LOG("openPanel call %d%s", opened, nopanel && opened >= nopanel ? " -> nil" : ""); return nopanel && opened >= nopanel ? nil : orig_open(c, s); }
+static id my_open(id c, SEL s) { opened++; if (nopanel && opened >= nopanel) { LOG("openPanel call %d -> nil", opened); return nil; }
+  NSDate *a = NSDate.date; id p = orig_open(c, s); LOG("openPanel call %d: %s after %.1f s", opened, p ? "ok" : "NULL", -a.timeIntervalSinceNow); return p; }
 static NSURL *picked;
 static NSModalResponse my_modal(id self, SEL s) { LOG("runModal -> picks %s", picked.path.UTF8String); return NSModalResponseOK; }
 static NSURL *my_url(id self, SEL s) { return picked; }
@@ -158,6 +159,7 @@ int main(int argc, char **argv) {
         if (pr) probe("after set_parent");
         G->show(P);
         if (pr) { later(1, ^{ probe("editor running"); }); later(2, ^{ dispatch_async(dispatch_get_main_queue(), ^{ probe("editor, main queue"); }); }); }
+        if (getenv("TIME")) later(6, ^{ dispatch_async(dispatch_get_main_queue(), ^{ NSDate *a = NSDate.date; id p = [NSOpenPanel openPanel]; LOG("TIMED openPanel %s after %.1f s", p ? "ok" : "NULL", -a.timeIntervalSinceNow); }); });
         [win makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
         NSString *file = @(argv[3]), *pre = @(argv[4]);
