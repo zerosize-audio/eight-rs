@@ -167,7 +167,7 @@ pub struct EngineDump {
 impl Default for EngineDump {
     fn default() -> Self {
         Self {
-            bytes: Mutex::new(Vec::with_capacity(DUMP_CAPACITY)),
+            bytes: warm(Vec::with_capacity(DUMP_CAPACITY)),
             rev: AtomicU64::new(0),
         }
     }
@@ -224,6 +224,13 @@ pub struct Shared {
 
 const CMD_CAPACITY: usize = 256;
 
+/// A mutex that the audio thread may lock. On macOS the first lock of each allocates, so it is done here.
+fn warm<T>(value: T) -> Mutex<T> {
+    let mutex = Mutex::new(value);
+    drop(mutex.lock());
+    mutex
+}
+
 impl Default for Shared {
     fn default() -> Self {
         Self::new()
@@ -235,12 +242,12 @@ impl Shared {
     pub fn new() -> Self {
         Self {
             analyzer: AnalyzerRing::new(),
-            cmds: Mutex::new(Vec::with_capacity(CMD_CAPACITY)),
-            done: Mutex::new(Vec::with_capacity(CMD_CAPACITY)),
+            cmds: warm(Vec::with_capacity(CMD_CAPACITY)),
+            done: warm(Vec::with_capacity(CMD_CAPACITY)),
             engine_dump: Arc::default(),
             patch_snapshot: Mutex::new(Fs1rState::init_template(0)),
             patch_rev: AtomicU64::new(1),
-            telemetry: Mutex::new(Telemetry::default()),
+            telemetry: warm(Telemetry::default()),
             inspect_part: AtomicI32::new(0),
             inspect_op: AtomicI32::new(0),
             active_voices: AtomicI32::new(0),
