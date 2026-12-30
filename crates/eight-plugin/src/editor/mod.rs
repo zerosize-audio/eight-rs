@@ -25,11 +25,12 @@ use eight_core::patch::EpromCatalog;
 use eight_core::{Fs1rState, PatchFile};
 use nih_plug::prelude::ParamSetter;
 use nih_plug_egui::egui::{
-    self, Align2, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, vec2,
+    self, Align2, CornerRadius, CursorIcon, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    UiBuilder, vec2,
 };
 use zerosize_ui::{
-    Button, Capsule, Header, Knob, KnobSize, KnobStyle, Readout, Skin, Spread, TabBar, Type, entry,
-    metrics, paint_tracked,
+    Button, Capsule, Header, Icon, Knob, KnobSize, KnobStyle, PopupList, Readout, Skin, Spread,
+    TabBar, Type, entry, metrics, paint_tracked,
 };
 
 use crate::bg3d::Bg3d;
@@ -770,9 +771,12 @@ pub fn byte_knob(
     }
 }
 
-/// Compact named/indexed stepper with wheel ±1, click arrows, `Alt-click` reset to `stored`,
-/// and double-click `zerosize_ui::entry` typed search/number entry via `value_entry::read_with_units`.
-pub fn enum_stepper(
+/// A choice from a list: a caption over a box with the chosen name. A click on the box opens all names
+/// in the kit's [`PopupList`], and a click on one of them chooses it.
+///
+/// The wheel steps through the names, a double-click takes a typed name or number, and Alt-click or a
+/// right-click goes back to `stored`. `id_salt` has to be unique in the editor.
+pub fn dropdown(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash,
     caption: &str,
@@ -781,131 +785,124 @@ pub fn enum_stepper(
     names: &[&str],
     width: f32,
 ) -> bool {
+    let last = names.len().saturating_sub(1);
+    let (now, stored) = ((*val).min(last), stored.min(last));
+    let name = names.get(now).copied().unwrap_or_default();
+    let id = egui::Id::new("dropdown").with(id_salt);
+
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
+    let field = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + 18.0), rect.max);
+    let resp = ui
+        .interact(field, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let alt = ui.input(|i| i.modifiers.alt);
+    let was_open = PopupList::is_open(ui.ctx(), id);
+    let mut open = was_open;
+    let mut next = now;
+
+    if resp.secondary_clicked() || resp.clicked() && alt {
+        next = stored;
+        open = false;
+    } else if resp.double_clicked() {
+        // The first of the two clicks opened the list; the typed name takes its place.
+        entry::open(ui.ctx(), id, name.to_owned());
+        open = false;
+    } else if resp.clicked() {
+        open = !open;
+    } else if resp.hovered() && !open {
+        // One notch is one name, and nothing around the box scrolls with it.
+        let wheel = ui.input_mut(|i| {
+            i.smooth_scroll_delta.y = 0.0;
+            i.raw_scroll_delta.y
+        });
+        if wheel > 0.5 {
+            next = (now + 1).min(last);
+        } else if wheel < -0.5 {
+            next = now.saturating_sub(1);
+        }
+    }
+
+    paint_dropdown(ui, rect, field, &resp, open, caption, name, now != stored);
+
+    let numbered = |i: i32| {
+        let i = i.max(0) as usize;
+        format!("{:02} {}", i + 1, names.get(i).copied().unwrap_or_default())
+    };
+    if let Some(typed) = entry::show(ui, id, field, &|text| {
+        value_entry::read_with_units(text, 0, last as i32, &numbered)
+    }) {
+        next = typed.max(0) as usize;
+    }
+    if open {
+        let popup = PopupList::new(id, names)
+            .current(Some(now))
+            .style(Type::BUTTON.sized(12.0))
+            .show(ui, field);
+        next = popup.picked.unwrap_or(next);
+        open = !popup.close;
+    }
+    if open != was_open {
+        PopupList::set_open(ui.ctx(), id, open);
+    }
+
+    let changed = next != now;
+    if changed {
+        *val = next;
+    }
+    changed
+}
+
+/// The caption and the box of a [`dropdown`], drawn like the box beside **TYPE** on the HOME page.
+#[expect(clippy::too_many_arguments, reason = "one caller, one drawing")]
+fn paint_dropdown(
+    ui: &Ui,
+    rect: Rect,
+    field: Rect,
+    resp: &Response,
+    open: bool,
+    caption: &str,
+    name: &str,
+    modified: bool,
+) {
+    /// Puts the name over the names in the list.
+    const INSET: f32 = 10.0;
     let skin = Skin::current(ui.ctx());
-    let hi = names.len().saturating_sub(1) as i32;
-    let cur = (*val).min(hi as usize);
-    let mut changed = false;
-
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 46.0), Sense::click());
-    let p = ui.painter();
-
+    let painter = ui.painter();
     paint_tracked(
-        p,
+        painter,
         Pos2::new(rect.left(), rect.top() + 7.0),
         Align2::LEFT_CENTER,
         caption,
         Type::CAPTION,
         skin.ink_2(),
     );
-
-    let box_rect = Rect::from_min_max(
-        Pos2::new(rect.left(), rect.top() + 18.0),
-        Pos2::new(rect.right(), rect.bottom()),
-    );
-    let modified = cur != stored.min(hi as usize);
-    let border = if resp.hovered() {
+    let radius = CornerRadius::same(metrics::RADIUS_MD);
+    if open || resp.is_pointer_button_down_on() {
+        painter.rect_filled(field, radius, skin.press());
+    }
+    let border = if open || resp.hovered() {
         skin.ink
-    } else if modified {
-        skin.accent
     } else {
         skin.line_hi()
     };
-    p.rect_filled(box_rect, CornerRadius::same(3), skin.field());
-    p.rect_stroke(
-        box_rect,
-        CornerRadius::same(3),
+    painter.rect_stroke(
+        field,
+        radius,
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
-
-    let left_btn = Rect::from_min_max(
-        box_rect.left_top(),
-        Pos2::new(box_rect.left() + 24.0, box_rect.bottom()),
-    );
-    let right_btn = Rect::from_min_max(
-        Pos2::new(box_rect.right() - 24.0, box_rect.top()),
-        box_rect.right_bottom(),
-    );
+    let y = field.center().y;
     paint_tracked(
-        p,
-        left_btn.center(),
-        Align2::CENTER_CENTER,
-        "‹",
-        Type::READOUT,
-        skin.ink_2(),
-    );
-    paint_tracked(
-        p,
-        right_btn.center(),
-        Align2::CENTER_CENTER,
-        "›",
-        Type::READOUT,
-        skin.ink_2(),
-    );
-
-    let label_txt = format!("{:02} {}", cur + 1, names.get(cur).copied().unwrap_or(""));
-    paint_tracked(
-        p,
-        box_rect.center(),
-        Align2::CENTER_CENTER,
-        &label_txt,
-        Type::SUBLABEL,
+        painter,
+        Pos2::new(field.left() + INSET, y),
+        Align2::LEFT_CENTER,
+        name,
+        Type::BUTTON.sized(12.0),
         if modified { skin.accent } else { skin.ink },
     );
-
-    let key = ui.id().with(id_salt).with("enum-entry");
-    let alt = ui.input(|i| i.modifiers.alt);
-    if resp.clicked() && alt {
-        let target = stored.min(hi as usize);
-        if *val != target {
-            *val = target;
-            changed = true;
-        }
-    } else if resp.double_clicked() && !alt {
-        entry::open(ui.ctx(), key, label_txt.clone());
-    } else if resp.clicked()
-        && let Some(pos) = resp.interact_pointer_pos()
-    {
-        if left_btn.contains(pos) {
-            let next = if cur == 0 { hi as usize } else { cur - 1 };
-            *val = next;
-            changed = true;
-        } else if right_btn.contains(pos) {
-            let next = if cur >= hi as usize { 0 } else { cur + 1 };
-            *val = next;
-            changed = true;
-        }
-    }
-
-    if resp.hovered() {
-        let dy = ui.input(|i| i.raw_scroll_delta.y);
-        if dy.abs() > 0.5 {
-            let next = if dy > 0.0 {
-                (cur + 1).min(hi as usize)
-            } else {
-                cur.saturating_sub(1)
-            };
-            if next != *val {
-                *val = next;
-                changed = true;
-            }
-        }
-    }
-
-    let fmt = |v: i32| -> String {
-        let idx = v.clamp(0, hi) as usize;
-        format!("{:02} {}", idx + 1, names.get(idx).copied().unwrap_or(""))
-    };
-    if let Some(v) = entry::show(ui, key, box_rect, &|t| {
-        value_entry::read_with_units(t, 0, hi, &fmt)
-    }) {
-        let next = v.clamp(0, hi) as usize;
-        if next != *val {
-            *val = next;
-            changed = true;
-        }
-    }
-    changed
+    let arrow = if open { Icon::Up } else { Icon::Down };
+    let x = field.right() - INSET - Icon::SIZE / 2.0;
+    arrow.paint(painter, Pos2::new(x, y), skin.ink_2());
 }
 
 /// Snapshot helper used by `examples/screenshots.rs` to drive real OpenGL 3.2 Core renders of every tab.

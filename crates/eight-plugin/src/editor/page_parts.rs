@@ -8,7 +8,7 @@ use eight_core::sysex::CTRL_DESTS;
 use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
 use zerosize_ui::{Capsule, KnobSize, Label, Segment, Switch, rule};
 
-use super::{EditorUi, KnobSpec, at, byte_knob, enum_stepper};
+use super::{EditorUi, KnobSpec, at, byte_knob, dropdown};
 use crate::value_entry;
 
 const PART_TABS: [&str; 4] = ["PART 1", "PART 2", "PART 3", "PART 4"];
@@ -244,7 +244,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                     usize::from(ed.patch.perf_c(0x40 + cs) & 0x3F).min(CTRL_DESTS.len() - 1);
                 let st_dest =
                     usize::from(ed.reference.perf_c(0x40 + cs) & 0x3F).min(CTRL_DESTS.len() - 1);
-                if enum_stepper(
+                if dropdown(
                     ui,
                     ("cdest", cs),
                     "DESTINATION",

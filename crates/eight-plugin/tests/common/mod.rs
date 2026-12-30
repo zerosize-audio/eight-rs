@@ -65,8 +65,22 @@ impl Window {
             .unwrap_or_else(|| panic!("no {text} on the page"))
     }
 
+    /// Where a name of an open list stands, or `None` while the list is closed. The list is on top, so
+    /// its names are painted last, one after the other.
+    #[allow(dead_code, reason = "not every test opens a list")]
+    pub fn place_in_list(&mut self, names: &[&str], i: usize) -> Option<Pos2> {
+        let glyphs = glyphs(&self.frame(vec![]));
+        let letters = |names: &[&str]| names.concat().replace(' ', "");
+        let (all, before) = (letters(names), letters(&names[..i]).chars().count());
+        let n = all.chars().count();
+        let read = |row: &[(String, Rect)]| row.iter().map(|(c, _)| c.as_str()).collect::<String>();
+        let start = glyphs.windows(n).rposition(|row| read(row) == all)?;
+        Some(glyphs[start + before].1.center())
+    }
+
     fn places(&mut self, text: &str) -> impl Iterator<Item = Pos2> {
         let glyphs = glyphs(&self.frame(vec![]));
+        let text = text.replace(' ', ""); // spaces aren't painted
         let n = text.len();
         let found: Vec<_> = glyphs
             .windows(n)
@@ -80,6 +94,7 @@ impl Window {
         found.into_iter()
     }
 
+    #[allow(dead_code, reason = "not every test looks for a button")]
     /// What stands in the row after this name, and where it starts.
     pub fn button(&mut self, name: &str) -> (String, Pos2) {
         let glyphs = glyphs(&self.frame(vec![]));

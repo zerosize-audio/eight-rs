@@ -12,7 +12,7 @@ use zerosize_ui::{
     Capsule, DotGraph, Envelope, KnobSize, Label, Segment, Skin, Switch, Type, paint_tracked, rule,
 };
 
-use super::{EditorUi, KnobSpec, at, byte_knob, enum_stepper};
+use super::{EditorUi, KnobSpec, at, byte_knob, dropdown};
 
 const PART_TABS: [&str; 4] = ["P1", "P2", "P3", "P4"];
 const OP_TABS: [&str; 8] = ["OP1", "OP2", "OP3", "OP4", "OP5", "OP6", "OP7", "OP8"];
@@ -149,14 +149,14 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
     let rx = x0 + left_w + 36.0;
     let rw = content.right() - rx;
 
-    // Row 1: Spectral Form + Oscillator Tuning (Spectral Form stepper + 5 Small Knobs)
+    // Row 1: Spectral Form + Oscillator Tuning (Spectral Form list + 5 Small Knobs)
     at(
         ui,
         Rect::from_min_size(Pos2::new(rx, y0 + 68.0), vec2(210.0, 56.0)),
         |ui| {
             let mut form = usize::from(ed.patch.op_bits(p, op, 4, 0, 3));
             let st_form = usize::from(ed.reference.op_bits(p, op, 4, 0, 3));
-            if enum_stepper(
+            if dropdown(
                 ui,
                 ("opform", p, op),
                 "SPECTRAL FORM",

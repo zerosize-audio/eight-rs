@@ -14,7 +14,7 @@ use zerosize_ui::{Capsule, DotGraph, KnobSize, Label, Switch, rule};
 
 use eight_core::fs1r_params::Param;
 
-use super::{EditorUi, KnobSpec, at, byte_knob, enum_stepper, page_all};
+use super::{EditorUi, KnobSpec, at, byte_knob, dropdown, page_all};
 
 const EQ_SHAPES: [&str; 2] = ["SHELF", "PEAK"];
 
@@ -103,7 +103,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             ui.add_space(6.0);
             let mut rtype = usize::from(ed.patch.perf_fx(0x58)).min(REVERB_TYPES.len() - 1);
             let st_rt = usize::from(ed.reference.perf_fx(0x58)).min(REVERB_TYPES.len() - 1);
-            if enum_stepper(
+            if dropdown(
                 ui,
                 "revtype",
                 "REVERB TYPE",
@@ -133,7 +133,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             ui.add_space(6.0);
             let mut vtype = usize::from(ed.patch.perf_fx(0x5B)).min(VARIATION_TYPES.len() - 1);
             let st_vt = usize::from(ed.reference.perf_fx(0x5B)).min(VARIATION_TYPES.len() - 1);
-            if enum_stepper(
+            if dropdown(
                 ui,
                 "vartype",
                 "VARIATION TYPE",
@@ -164,7 +164,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             ui.add_space(6.0);
             let mut itype = usize::from(ed.patch.perf_fx(0x5F)).min(INSERTION_TYPES.len() - 1);
             let st_it = usize::from(ed.reference.perf_fx(0x5F)).min(INSERTION_TYPES.len() - 1);
-            if enum_stepper(
+            if dropdown(
                 ui,
                 "instype",
                 "INSERTION TYPE",

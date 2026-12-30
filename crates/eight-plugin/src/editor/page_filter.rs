@@ -8,7 +8,7 @@ use eight_core::sysex::{FILTER_TYPES, LFO_WAVES, LFO2_PHASES, PEG_RANGES};
 use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
 use zerosize_ui::{Capsule, DotGraph, Envelope, KnobSize, Label, Segment, Switch, rule};
 
-use super::{EditorUi, KnobSpec, at, byte_knob, enum_stepper};
+use super::{EditorUi, KnobSpec, at, byte_knob, dropdown};
 
 const PART_TABS: [&str; 4] = ["P1", "P2", "P3", "P4"];
 
@@ -181,7 +181,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 ui.spacing_mut().item_spacing.x = 16.0;
                 let mut l1w = usize::from(ed.patch.voice(p, 0x10)).min(LFO_WAVES.len() - 1);
                 let st_w = usize::from(ed.reference.voice(p, 0x10)).min(LFO_WAVES.len() - 1);
-                if enum_stepper(
+                if dropdown(
                     ui,
                     ("lfo1w", p),
                     "LFO 1 WAVE",
@@ -253,7 +253,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 let mut l2w = usize::from(ed.patch.voice(p, 0x18)).min(LFO_WAVES.len() - 1);
                 let st_w = usize::from(ed.reference.voice(p, 0x18)).min(LFO_WAVES.len() - 1);
-                if enum_stepper(
+                if dropdown(
                     ui,
                     ("lfo2w", p),
                     "LFO 2 WAVE",

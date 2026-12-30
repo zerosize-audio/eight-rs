@@ -4,7 +4,7 @@
 //! Domain extensions on top of `zerosize_ui::entry` (from `https://github.com/zerosize-audio/ui`).
 //!
 //! - `zerosize_ui::Knob` already includes typed value entry and `Alt-click` reset out of the box.
-//! - Custom controls (steppers, `AmountSlider` `%`, GEQ bars, MIDI note controls) MUST call
+//! - Custom controls (`dropdown`, `AmountSlider` `%`, GEQ bars, MIDI note controls) MUST call
 //!   `zerosize_ui::entry::{is_open, open, show, read}` directly so strictly one foreground entry
 //!   field exists per `egui::Context`.
 //! - This module adds:
