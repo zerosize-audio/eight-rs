@@ -1,19 +1,20 @@
 #![allow(clippy::must_use_candidate, clippy::missing_panics_doc)]
-pub mod mac_dialog;
+pub mod safe_dialog;
 // The two ways the synths hold their futures.
+#[cfg(target_os = "macos")]
 pub fn one(
-    slot: std::sync::Arc<std::sync::Mutex<Option<mac_dialog::Pending<Option<rfd::FileHandle>>>>>,
+    slot: std::sync::Arc<std::sync::Mutex<Option<safe_dialog::Pending<Option<rfd::FileHandle>>>>>,
 ) {
     dispatch2::DispatchQueue::main().exec_async(move || {
-        *slot.lock().unwrap() = Some(mac_dialog::open(
+        *slot.lock().unwrap() = Some(safe_dialog::open(
             || Box::pin(rfd::AsyncFileDialog::new().set_title("T").pick_file()),
-            mac_dialog::Ask::File { title: "T".into() },
+            safe_dialog::Ask::File { title: "T".into() },
             |paths| paths.into_iter().next().map(Into::into),
         ));
     });
 }
-pub fn many() -> mac_dialog::Pending<Vec<rfd::FileHandle>> {
-    mac_dialog::open(
+pub fn many() -> safe_dialog::Pending<Vec<rfd::FileHandle>> {
+    safe_dialog::open(
         || {
             Box::pin(async {
                 rfd::AsyncFileDialog::new()
@@ -22,7 +23,14 @@ pub fn many() -> mac_dialog::Pending<Vec<rfd::FileHandle>> {
                     .unwrap_or_default()
             })
         },
-        mac_dialog::Ask::Files { title: "T".into() },
+        safe_dialog::Ask::Files { title: "T".into() },
         |paths| paths.into_iter().map(Into::into).collect(),
+    )
+}
+pub fn maybe_many() -> safe_dialog::Pending<Option<Vec<rfd::FileHandle>>> {
+    safe_dialog::open(
+        || Box::pin(rfd::AsyncFileDialog::new().pick_files()),
+        safe_dialog::Ask::Files { title: "T".into() },
+        |paths| (!paths.is_empty()).then(|| paths.into_iter().map(Into::into).collect()),
     )
 }
