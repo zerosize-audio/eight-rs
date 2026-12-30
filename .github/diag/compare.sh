@@ -12,12 +12,13 @@ for r in json.load(sys.stdin):
     if a: print(a[0]); break')
   echo "$r $u"; curl -sSfL -o $r.zip "$u" && unzip -q $r.zip -d $r; find $r -name '*.clap'; xattr -dr com.apple.quarantine $r
 done
-echo "at start: $(uptime)"; ./p
-for i in $(seq 32); do l=$(sysctl -n vm.loadavg | awk '{print int($2)}'); [ "$l" -lt 4 ] && break; sleep 15; done
-echo "after waiting: $(uptime)"; ./p; ./p
-for n in 1 2; do for r in vxt heliosyn eight-rs; do
-  c=$(find $r -name '*.clap' | head -1); b=$(find "$c/Contents/MacOS" -type f | head -1)
-  echo "=== $r $n, $(uptime | sed 's/.*load/load/')"; TIME=1 ./host "$b" "$c" "$PWD/f.bin" "$PWD/$r$n" 2>&1 | grep -E "TIMED|size|SURV|panick|DONE|fail"; done; done
-./p; sleep 2
-for f in *1-1.png *1-4.png; do sips -Z 1300 -s format jpeg "$f" --out s.jpg >/dev/null; echo "IMG $f $(base64 -i s.jpg | tr -d '\n')"; done
+H=$PWD
+go() { # name plugin env clicks...
+  local n=$1 r=$2 e=$3; shift 3; local c b; c=$(find $r -name '*.clap' | tail -1); b=$(find "$c/Contents/MacOS" -type f | head -1)
+  echo "=== $n"; env $e ./host "$b" "$c" "$H/f.bin" "$H/$n" "$@" 2>&1 | grep -vE "^ +[0-9]+: |^ +at |^$" | cut -c1-220; echo "$n EXIT ${PIPESTATUS[0]}"; }
+if [ -n "$NEW" ]; then mkdir new && cp -R "$NEW" new/; go new-inframe new "INFRAME=1 WAIT=8"; go new-nest new NEST=1 1211,923 150,274; go new-plain new A=1 1211,923 150,274; fi
+for r in eight-rs heliosyn vxt; do go $r-inframe $r "INFRAME=1 WAIT=8"; done
+go eight-rs-nest eight-rs NEST=1 1211,923 150,274
+sleep 2
+for f in *-3.png *-4.png; do [ -f "$f" ] && sips -Z 900 -s format jpeg "$f" --out s.jpg >/dev/null && echo "IMG $f $(base64 -i s.jpg | tr -d '\n')"; done
 exit 0

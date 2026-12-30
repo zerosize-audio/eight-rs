@@ -35,6 +35,18 @@ static id my_open(id c, SEL s) { opened++; if (nopanel && opened >= nopanel) { L
 static NSURL *picked;
 static NSModalResponse my_modal(id self, SEL s) { LOG("runModal -> picks %s", picked.path.UTF8String); return NSModalResponseOK; }
 static NSURL *my_url(id self, SEL s) { return picked; }
+// INFRAME: once, a panel opens while the plugin draws its frame. NEST: every frame spins the run loop for a moment.
+static void (*orig_flush)(id, SEL); static bool inframe_now, nest_now; static int depth;
+static void my_flush(id c, SEL sel) {
+    orig_flush(c, sel);
+    if (inframe_now) { inframe_now = false;
+        LOG("in a frame: window key %d, first responder %s", win.isKeyWindow, class_getName(win.firstResponder.class));
+        NSOpenPanel *p = [NSOpenPanel openPanel];
+        NSTimer *x = [NSTimer timerWithTimeInterval:3 repeats:NO block:^(NSTimer *_) { LOG("panel up, visible %d, editor key %d", p.isVisible, win.isKeyWindow); [p cancel:nil]; }];
+        [NSRunLoop.mainRunLoop addTimer:x forMode:NSRunLoopCommonModes];
+        LOG("runModal gave %ld", (long)[p runModal]);
+    } else if (nest_now && !depth) { depth++; CFRunLoopRunInMode(kCFRunLoopDefaultMode, .02, false); depth--; }
+}
 static bool is_main(const clap_host_t *h) { return pthread_main_np(); }
 static bool is_audio(const clap_host_t *h) { return pthread_equal(pthread_self(), audio_thread); }
 static const clap_host_thread_check_t TC = {is_main, is_audio};
@@ -125,6 +137,7 @@ int main(int argc, char **argv) {
         if (getenv("NOPANEL")) { nopanel = atoi(getenv("NOPANEL")); Method o = class_getClassMethod(NSOpenPanel.class, @selector(openPanel)); orig_open = (void *)method_setImplementation(o, (IMP)my_open); }
         if (getenv("PICK")) { picked = [NSURL fileURLWithPath:@(argv[3])];
             class_replaceMethod(NSOpenPanel.class, @selector(runModal), (IMP)my_modal, "q@:"); class_replaceMethod(NSOpenPanel.class, @selector(URL), (IMP)my_url, "@@:"); }
+        if (getenv("INFRAME") || getenv("NEST")) { Method o = class_getInstanceMethod(NSOpenGLContext.class, @selector(flushBuffer)); orig_flush = (void *)method_setImplementation(o, (IMP)my_flush); }
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
         BOOL pr = getenv("PROBE") != NULL;
@@ -159,6 +172,9 @@ int main(int argc, char **argv) {
         if (pr) probe("after set_parent");
         G->show(P);
         if (pr) { later(1, ^{ probe("editor running"); }); later(2, ^{ dispatch_async(dispatch_get_main_queue(), ^{ probe("editor, main queue"); }); }); }
+        if (getenv("NEST")) later(3, ^{ nest_now = true; });
+        if (getenv("INFRAME")) later(6, ^{ NSView *v = [win.contentView hitTest:NSMakePoint(300, 200)]; while (v && !v.registeredDraggedTypes.count) v = v.superview;
+            LOG("first responder: %d", [win makeFirstResponder:v]); later(.5, ^{ inframe_now = true; }); });
         if (getenv("TIME")) later(6, ^{ dispatch_async(dispatch_get_main_queue(), ^{ NSDate *a = NSDate.date; id p = [NSOpenPanel openPanel]; LOG("TIMED openPanel %s after %.1f s", p ? "ok" : "NULL", -a.timeIntervalSinceNow); }); });
         [win makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
