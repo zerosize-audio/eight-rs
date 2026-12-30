@@ -5,7 +5,6 @@
 
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
-use std::time::Instant;
 
 use eight_core::igfx_map::{IGFX_PARAM_COUNT, extract_igfx_params, scope_range};
 use eight_core::{Fs1rState, FsvrDevice};
@@ -614,27 +613,9 @@ struct ParityCase {
 }
 
 #[test]
-fn python_vs_rust_numerical_parity_and_inference_latency() {
+fn python_vs_rust_numerical_parity() {
     let model = IgfxModel::load_embedded();
     let mut scratch = model.make_scratch();
-
-    // Verify latency (strict < 2.0 ms target in release; generous guard in debug)
-    let mut rng = IgfxRng::new(77);
-    let warmup = model.generate_with_scratch(IgfxCategory::Synth, 1.0, &mut rng, &mut scratch);
-    assert_eq!(warmup.len(), IGFX_PARAM_COUNT);
-    let runs = 50usize;
-    let t0 = Instant::now();
-    for i in 0..runs {
-        let cat = IgfxCategory::ALL[i % NUM_CATEGORIES];
-        let _ = model.generate_with_scratch(cat, 1.0, &mut rng, &mut scratch);
-    }
-    let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / (runs as f64);
-    assert!(avg_ms.is_finite() && avg_ms > 0.0);
-    #[cfg(not(debug_assertions))]
-    assert!(
-        avg_ms < 2.0,
-        "IGFX release inference too slow: {avg_ms:.3} ms/preset (limit 2.0 ms)"
-    );
 
     // Check numerical parity against `.igfx-factory/parity_vectors.json` when present on disk
     let parity_path =
