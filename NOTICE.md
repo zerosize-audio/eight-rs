@@ -44,11 +44,12 @@ It is by Musica Studio, James Hansen (`jameshansen`), Wouter van Nifterick (`Wou
 | [nih-plug](https://github.com/robbert-vdh/nih-plug) and `nih_plug_egui` (in `vendor/`, modified) | Plugin framework | ISC |
 | [vst3-sys](https://github.com/robbert-vdh/vst3-sys) | VST3 bindings | GPL-3.0 or later |
 | [egui-baseview](https://github.com/BillyDM/egui-baseview) (in `vendor/`, modified) | Editor window | MIT |
+| [baseview](https://github.com/RustAudio/baseview) (in `vendor/`, modified) | Editor window | MIT or Apache-2.0 |
 | [egui](https://github.com/emilk/egui) | Editor drawing | MIT or Apache-2.0; its default fonts OFL 1.1 and Ubuntu Font License 1.0 |
 | [clap-wrapper](https://github.com/free-audio/clap-wrapper) v0.18.0 (fetched by the Audio Unit build) | Audio Unit | MIT |
 | [AudioUnitSDK](https://github.com/apple/AudioUnitSDK) (fetched by clap-wrapper) | Audio Unit | Apache-2.0 |
 
-The READMEs in `vendor/nih_plug`, `vendor/nih_plug_egui` and `vendor/egui-baseview` describe what was changed there.
+The READMEs in `vendor/nih_plug`, `vendor/nih_plug_egui`, `vendor/baseview` and `vendor/egui-baseview` describe what was changed there.
 
 The remaining Rust dependencies are listed in `Cargo.lock`. `scripts/third_party_licenses.py` collects the license texts of everything that is linked, and a link to the matching source, into `target/licenses`. That folder has to go with any binary you distribute.
 

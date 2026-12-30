@@ -4,8 +4,8 @@
 //! File dialogs on macOS that can't take the host down.
 //!
 //! macOS draws the file panel in a process of its own. When that process doesn't answer, `openPanel`
-//! blocks for about a minute and returns nil. That was seen on Intel Macs with macOS 26, in a program
-//! without any plugin too. rfd panics on the nil, and a panic on the host's main queue ends the host.
+//! blocks for about a minute and returns nil. That was seen on a slow cloud machine with an Intel CPU
+//! and macOS 26, in a program without any plugin too. rfd panics on the nil, and a panic on the host's main queue ends the host.
 //! So this asks for a panel first, and if there is none, has `osascript` show the dialog, which waits
 //! for the panel for as long as it takes, and in a process of its own.
 

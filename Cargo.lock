@@ -345,7 +345,6 @@ checksum = "9e1b586273c5702936fe7b7d6896644d8be71e6314cfe09d3167c95f712589e8"
 [[package]]
 name = "baseview"
 version = "0.1.0"
-source = "git+https://github.com/RustAudio/baseview.git?rev=7f4cdf89df75bcd41058202ed78552b52219a5f7#7f4cdf89df75bcd41058202ed78552b52219a5f7"
 dependencies = [
  "keyboard-types",
  "nix",
