@@ -10,9 +10,11 @@ use std::time::Instant;
 
 use eight_core::dac::Dac;
 use eight_core::{Fs1rState, FsvrDevice};
+use zerosize_xmod::Studio;
 
 use crate::os_files::UserSettings;
 use crate::workbench;
+use crate::xmod::{Patched, Renderer, Seat};
 
 pub const ANALYZER_RING_LEN: usize = 16_384; // power of two (~341 ms at 48 kHz)
 
@@ -296,7 +298,8 @@ impl Shared {
 /// Audio-thread engine owning `FsvrDevice` directly. What it shares with the editor it only
 /// `try_lock`s, and it leaves freeing memory to the other side.
 pub struct Engine {
-    dev: FsvrDevice,
+    dev: Patched,
+    pub xmod: Renderer,
     dac: Dac,
     shared: Arc<Shared>,
     sample_rate: f64,
@@ -325,7 +328,8 @@ impl Engine {
         let init = shared.snapshot_patch();
         dev.set_state(&init);
         let mut engine = Self {
-            dev,
+            dev: Patched::from(dev),
+            xmod: Renderer::default(),
             dac: Dac::new(48_000.0),
             shared,
             sample_rate: 48_000.0,
@@ -369,9 +373,17 @@ impl Engine {
         }
     }
 
+    /// Take the synth's place among the others. Allocates: not for the audio thread.
+    pub fn join(&mut self, seat: &Seat, studio: impl FnOnce() -> Studio, host_buffer: usize) {
+        let rate = self.sample_rate;
+        self.xmod
+            .join(&mut self.dev, seat, studio, rate, host_buffer);
+    }
+
     pub fn send_midi_direct(&mut self, bytes: &[u8]) {
         self.shared.midi_rx_count.fetch_add(1, Ordering::Relaxed);
         self.dev.send_midi(bytes);
+        self.xmod.midi(bytes);
         // With an EPROM, a program change replaces the patch inside the engine.
         if bytes.first().is_some_and(|b| b & 0xF0 == 0xC0) && self.dev.rom_loaded() {
             // Controllers write into the part's bytes. Put them at rest first, or the project would
@@ -392,6 +404,7 @@ impl Engine {
 
     pub fn all_notes_off(&mut self) {
         self.dev.all_notes_off();
+        self.xmod.release_all();
         self.audition_held = None;
     }
 
@@ -452,7 +465,8 @@ impl Engine {
                 self.refresh_telemetry();
             }
             EngineCmd::SwapDevice(dev) => {
-                std::mem::swap(&mut self.dev, dev);
+                std::mem::swap(&mut *self.dev, dev);
+                self.xmod.release_all();
                 self.dev.set_sample_rate(self.sample_rate);
                 self.shared
                     .rom_loaded
@@ -475,10 +489,7 @@ impl Engine {
                     self.audition_timer = 0;
                     self.audition_step = 0;
                 } else {
-                    if let Some(n) = self.audition_held.take() {
-                        self.dev.send_note_off(0, n);
-                    }
-                    self.dev.all_notes_off();
+                    self.all_notes_off();
                 }
             }
         }
@@ -500,10 +511,12 @@ impl Engine {
             if self.audition_timer == 0 {
                 if let Some(prev) = self.audition_held.take() {
                     self.dev.send_note_off(0, prev);
+                    self.xmod.midi(&[0x80, prev, 0]);
                 }
                 let low = self.shared.audition_low.load(Ordering::Relaxed);
                 let note = RIFF[self.audition_step % RIFF.len()] - if low { 12 } else { 0 };
                 self.dev.send_note_on(0, note, 106);
+                self.xmod.midi(&[0x90, note, 106]);
                 self.audition_held = Some(note);
                 self.audition_step = self.audition_step.wrapping_add(1);
                 self.audition_timer = step_len;
@@ -512,7 +525,8 @@ impl Engine {
         }
 
         let t0 = Instant::now();
-        self.dev.process(&mut out_l[..n], &mut out_r[..n]);
+        self.xmod
+            .render(&mut self.dev, [&mut out_l[..n], &mut out_r[..n]]);
         // Before the output stage, whose filter would hold on to them.
         for x in out_l[..n].iter_mut().chain(&mut out_r[..n]) {
             if !x.is_finite() {

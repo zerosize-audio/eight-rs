@@ -20,15 +20,18 @@ pub mod params;
 pub mod scale;
 pub mod value_entry;
 pub mod workbench;
+pub mod xmod;
 
 use std::sync::Arc;
 
 use nih_plug::prelude::*;
 use nih_plug_egui::create_egui_editor;
+use zerosize_xmod::Studio;
 
 use crate::editor::EditorUi;
 use crate::engine::{Engine, Shared};
 use crate::params::{EightParams, fs1r_skin};
+use crate::xmod::Moment;
 
 /// Where a patch load leaves the eight host knobs inside the engine.
 const KNOBS_AT_REST: [i32; 8] = [64; 8];
@@ -43,6 +46,8 @@ pub struct EightPlugin {
     last_fx_bypass: bool,
     scratch_l: Vec<f32>,
     scratch_r: Vec<f32>,
+    /// Where the synth meets the others.
+    studio: fn() -> Studio,
 }
 
 impl Default for EightPlugin {
@@ -67,6 +72,7 @@ impl Default for EightPlugin {
             last_fx_bypass: false,
             scratch_l: vec![0.0; 2048],
             scratch_r: vec![0.0; 2048],
+            studio: zerosize_xmod_link::studio,
         }
     }
 }
@@ -134,6 +140,7 @@ impl Plugin for EightPlugin {
             self.scratch_l.resize(max_n, 0.0);
             self.scratch_r.resize(max_n, 0.0);
         }
+        self.engine.join(&self.params.xmod, self.studio, max_n);
         true
     }
 
@@ -183,6 +190,9 @@ impl Plugin for EightPlugin {
             self.last_fx_bypass = fx_byp;
             self.engine.set_fx_bypass_direct(fx_byp);
         }
+
+        let moment = Moment::new(context.transport(), self.params.macros());
+        self.engine.xmod.follow(moment);
 
         // Forward incoming MIDI events (sample-accurate chunking)
         let mut cursor = 0usize;

@@ -22,6 +22,9 @@ nih_plug = { workspace = true, features = ["assert_process_allocs"] }
 nih_plug_egui = { workspace = true }
 zerosize-randomize = { workspace = true, features = ["ui"] }
 zerosize-ui = { workspace = true }
+zerosize-xmod = { workspace = true }
+zerosize-xmod-link = { workspace = true }
+zerosize-xmod-ui = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.15"

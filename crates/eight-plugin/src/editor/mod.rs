@@ -42,7 +42,7 @@ use crate::scale;
 use crate::value_entry;
 use crate::workbench::{self, Workbench};
 
-pub const TAB_NAMES: [&str; 10] = [
+pub const TAB_NAMES: [&str; 11] = [
     "HOME",
     "PROGRAMS",
     "PARTS",
@@ -50,6 +50,7 @@ pub const TAB_NAMES: [&str; 10] = [
     "FORMANT",
     "FILTER",
     "FX",
+    "XMOD",
     "ALL PARAMS",
     "ANALYZER",
     "SETUP",
@@ -65,9 +66,10 @@ pub enum Page {
     Formant = 4,
     Filter = 5,
     Fx = 6,
-    AllParams = 7,
-    Analyzer = 8,
-    Setup = 9,
+    Xmod = 7,
+    AllParams = 8,
+    Analyzer = 9,
+    Setup = 10,
 }
 
 impl Page {
@@ -81,8 +83,9 @@ impl Page {
             4 => Self::Formant,
             5 => Self::Filter,
             6 => Self::Fx,
-            7 => Self::AllParams,
-            8 => Self::Analyzer,
+            7 => Self::Xmod,
+            8 => Self::AllParams,
+            9 => Self::Analyzer,
             _ => Self::Setup,
         }
     }
@@ -663,10 +666,16 @@ impl EditorUi {
                     Header::new("EIGHT-RS").status(&status_line).show(
                         ui,
                         |ui| {
+                            if self.page == Page::Xmod as usize {
+                                return self.params.xmod.readouts(ui);
+                            }
                             ui.add(Readout::new("PROG", &prog_code));
                             ui.add(Readout::new("VOICES", &voices_txt).accent(voices > 0));
                         },
                         |ui| {
+                            if self.page == Page::Xmod as usize {
+                                return self.params.xmod.tools(ui);
+                            }
                             if ui.add(Button::new("PANIC")).clicked() {
                                 clicked_panic = true;
                             }
@@ -702,6 +711,7 @@ impl EditorUi {
                     Page::Formant => page_formant::show(self, ui, content),
                     Page::Filter => page_filter::show(self, ui, content),
                     Page::Fx => page_fx::show(self, ui, content, setter),
+                    Page::Xmod => self.show_xmod(ui, content),
                     Page::AllParams => page_all::show(self, ui, content),
                     Page::Analyzer => {
                         self.analyzer.show(ui, plate, &self.shared.analyzer);
@@ -720,6 +730,15 @@ impl EditorUi {
                     os_files::save_settings(&self.settings);
                 }
             });
+    }
+
+    /// Modulation between this synth and all others on this computer.
+    fn show_xmod(&self, ui: &mut Ui, rect: Rect) {
+        if !self.params.xmod.show(ui, rect) {
+            at(ui, rect, |ui| {
+                zerosize_ui::body(ui, "XMOD starts when the host starts the synth.");
+            });
+        }
     }
 }
 

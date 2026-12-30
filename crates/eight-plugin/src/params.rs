@@ -15,6 +15,7 @@ use zerosize_ui::Skin;
 use crate::engine::EngineDump;
 use crate::os_files;
 use crate::scale;
+use crate::xmod::Seat;
 
 /// Authentic Yamaha FS1R front-panel metallic slate-blue palette sampled from the real FS1R hardware:
 /// - `ground`: `#38506B` (FS1R anodized slate-blue panel hue, deepened for WCAG AAA contrast)
@@ -35,6 +36,10 @@ pub struct EightParams {
     /// Full FS1R `SysEx` bulk-dump hex string persisted inside DAW projects.
     #[persist = "patch-sysex"]
     pub persisted_sysex: PatchField,
+
+    /// The synth's id, name and routes in XMOD.
+    #[persist = "xmod"]
+    pub xmod: Seat,
 
     /// E1: Hardware Knob 1 (CC 16)
     #[id = "knob1"]
@@ -64,6 +69,24 @@ pub struct EightParams {
     /// Master FX Rack bypass switch
     #[id = "fx_bypass"]
     pub fx_bypass: BoolParam,
+
+    // Macros of XMOD: they do nothing here, but every synth can follow them.
+    #[id = "macro1"]
+    pub macro1: FloatParam,
+    #[id = "macro2"]
+    pub macro2: FloatParam,
+    #[id = "macro3"]
+    pub macro3: FloatParam,
+    #[id = "macro4"]
+    pub macro4: FloatParam,
+}
+
+fn macro_param(name: &str) -> FloatParam {
+    let range = FloatRange::Linear { min: 0.0, max: 1.0 };
+    FloatParam::new(name, 0.0, range)
+        .with_unit(" %")
+        .with_value_to_string(formatters::v2s_f32_percentage(0))
+        .with_string_to_value(formatters::s2v_f32_percentage())
 }
 
 impl Default for EightParams {
@@ -74,6 +97,7 @@ impl Default for EightParams {
         Self {
             editor_state: EguiState::from_size(initial_size.0, initial_size.1),
             persisted_sysex: PatchField::new(init_hex),
+            xmod: Seat::default(),
             knob1: IntParam::new("Knob 1", 64, IntRange::Linear { min: 0, max: 127 }),
             knob2: IntParam::new("Knob 2", 64, IntRange::Linear { min: 0, max: 127 }),
             knob3: IntParam::new("Knob 3", 64, IntRange::Linear { min: 0, max: 127 }),
@@ -83,6 +107,10 @@ impl Default for EightParams {
             formant: IntParam::new("Formant", 64, IntRange::Linear { min: 0, max: 127 }),
             fm_depth: IntParam::new("FM Depth", 64, IntRange::Linear { min: 0, max: 127 }),
             fx_bypass: BoolParam::new("FX Bypass", false),
+            macro1: macro_param("Macro 1"),
+            macro2: macro_param("Macro 2"),
+            macro3: macro_param("Macro 3"),
+            macro4: macro_param("Macro 4"),
         }
     }
 }
@@ -141,6 +169,12 @@ impl PersistentField<'_, String> for PatchField {
 }
 
 impl EightParams {
+    /// The macros' values.
+    #[must_use]
+    pub fn macros(&self) -> [f32; 4] {
+        [&self.macro1, &self.macro2, &self.macro3, &self.macro4].map(FloatParam::value)
+    }
+
     pub fn store_patch(&self, state: &Fs1rState) {
         self.persisted_sysex
             .store(hex_encode(&state.to_sysex_stream()));
