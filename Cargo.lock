@@ -3708,7 +3708,7 @@ dependencies = [
 [[package]]
 name = "zerosize-randomize"
 version = "0.1.0"
-source = "git+https://github.com/zerosize-audio/randomize.git?branch=main#4b2e006e3de19e4f2537c8c1a57e2707a2ee4ab7"
+source = "git+https://github.com/zerosize-audio/randomize.git?branch=main#99cc6b908b4021ff6ea2c316e636e112acdabdf5"
 dependencies = [
  "egui",
  "rayon",

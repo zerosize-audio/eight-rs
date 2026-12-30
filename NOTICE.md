@@ -40,7 +40,7 @@ It is by Musica Studio, James Hansen (`jameshansen`), Wouter van Nifterick (`Wou
 | --- | --- | --- |
 | [synp](https://github.com/WouterVanNifterick/synp) (submodule of FSVR) | FSVR's patch file format | MIT; its SQLite is public domain, its spec CC BY 4.0 |
 | [zerosize-ui](https://github.com/zerosize-audio/ui) | Editor controls | MIT or Apache-2.0 |
-| [randomize](https://github.com/zerosize-audio/randomize) | **RANDOM** | GPL-3.0 |
+| [randomize](https://github.com/zerosize-audio/randomize) | **RANDOM** | MIT or Apache-2.0 |
 | Geist and Geist Mono (in zerosize-ui) | Fonts | SIL Open Font License 1.1 |
 | [nih-plug](https://github.com/robbert-vdh/nih-plug) and `nih_plug_egui` (in `vendor/`, modified) | Plugin framework | ISC |
 | [vst3-sys](https://github.com/robbert-vdh/vst3-sys) | VST3 bindings | GPL-3.0 or later |
