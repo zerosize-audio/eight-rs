@@ -13,13 +13,27 @@ run() { # name clap file clicks...
   ./host "$bin" "$clap" "$file" "$PWD/$name" "$@" 2>&1; echo "$name EXIT $?"
 }
 get eight-rs v0.1.2 eight-rs-0.1.2-macos-universal.zip
-echo "=================== no plugin"; ./host - 2>&1; echo "EXIT $?"
-E=$(find eight-rs -name '*.clap' | head -1)
-PROBE=1 run eight-probed "$E" "$PWD/eprom.bin"
-( log stream --level debug --predicate 'process == "host"' > host.log 2>&1 & echo $! > lp ); sleep 2
-run eight-rs "$E" "$PWD/eprom.bin" 1211,923 150,274
-kill "$(cat lp)"; echo "--- system log around the panel"; grep -iE "panel|error|fault|fail|xpc|open and save|sandbox" host.log | cut -c1-250 | tail -40
-sleep 15
+OLD=$(find eight-rs -name '*.clap' | head -1); NEW=$GITHUB_WORKSPACE/target/bundled/eight-rs.clap
+C="1211,923 150,274"; F=$PWD/eprom.bin
+for e in "POSIX path of (choose file with prompt (item 1 of argv))" "POSIX path of (choose file name with prompt (item 1 of argv) default name (item 2 of argv))"; do
+  osacompile -o t.scpt -e "on run argv" -e activate -e "$e" -e "end run" && echo "script compiles"; done
+answer() { # once the osascript dialog is up, type the file's path into it
+  for _ in $(seq 60); do pgrep -f "choose file" >/dev/null && break; sleep 1; done
+  echo "OSASCRIPT: $(pgrep -fl 'choose file' | head -1 | cut -c1-150)"; sleep 4
+  osascript -e 'tell application "System Events"' -e 'keystroke "g" using {command down, shift down}' -e 'delay 2' -e "keystroke \"$F\"" -e 'delay 1' -e 'key code 36' -e 'delay 2' -e 'key code 36' -e 'end tell' 2>&1 | head -3
+  sleep 2; pgrep -f "choose file" >/dev/null && echo "dialog still open" || echo "dialog answered"
+}
+NOPANEL=1 run old-nopanel "$OLD" "$F" $C
+answer & NOPANEL=1 run new-nopanel "$NEW" "$F" $C; wait %1; pkill -f "choose file"
+answer & NOPANEL=2 run new-nopanel-2nd "$NEW" "$F" $C; wait; pkill -f "choose file"
+if [ "$(sw_vers -productVersion | cut -d. -f1)-$(uname -m)" != 26-x86_64 ]; then
+  PICK=1 run old-pick "$OLD" "$F" $C
+  PICK=1 run new-pick "$NEW" "$F" $C
+  cat "$HOME/Library/Application Support"/*/settings.json "$HOME/Library/Application Support"/*/*/settings.json 2>/dev/null | head -20
+else
+  run new-natural "$NEW" "$F" $C
+fi
+sleep 3
 for r in ~/Library/Logs/DiagnosticReports/host*.ips; do [ -e "$r" ] || continue
   echo "--- $r"; python3 - "$r" <<'P'
 import json, sys

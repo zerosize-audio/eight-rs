@@ -28,6 +28,12 @@ static id my_init(id self, SEL s, const uint32_t *a) {
     LOG("pixel format %s", r ? "ok" : "NONE");
     return r;
 }
+// NOPANEL=n: +[NSOpenPanel openPanel] returns nil from its n-th call on. PICK: the panel picks this file.
+static id (*orig_open)(id, SEL); static int nopanel, opened;
+static id my_open(id c, SEL s) { opened++; LOG("openPanel call %d%s", opened, nopanel && opened >= nopanel ? " -> nil" : ""); return nopanel && opened >= nopanel ? nil : orig_open(c, s); }
+static NSURL *picked;
+static NSModalResponse my_modal(id self, SEL s) { LOG("runModal -> picks %s", picked.path.UTF8String); return NSModalResponseOK; }
+static NSURL *my_url(id self, SEL s) { return picked; }
 static bool is_main(const clap_host_t *h) { return pthread_main_np(); }
 static bool is_audio(const clap_host_t *h) { return pthread_equal(pthread_self(), audio_thread); }
 static const clap_host_thread_check_t TC = {is_main, is_audio};
@@ -98,6 +104,9 @@ int main(int argc, char **argv) {
         NSSetUncaughtExceptionHandler(uncaught);
         Method m = class_getInstanceMethod(NSOpenGLPixelFormat.class, @selector(initWithAttributes:));
         orig_init = (void *)method_setImplementation(m, (IMP)my_init);
+        if (getenv("NOPANEL")) { nopanel = atoi(getenv("NOPANEL")); Method o = class_getClassMethod(NSOpenPanel.class, @selector(openPanel)); orig_open = (void *)method_setImplementation(o, (IMP)my_open); }
+        if (getenv("PICK")) { picked = [NSURL fileURLWithPath:@(argv[3])];
+            class_replaceMethod(NSOpenPanel.class, @selector(runModal), (IMP)my_modal, "q@:"); class_replaceMethod(NSOpenPanel.class, @selector(URL), (IMP)my_url, "@@:"); }
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
         BOOL pr = getenv("PROBE") != NULL;
