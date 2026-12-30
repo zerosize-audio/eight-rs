@@ -3,7 +3,7 @@ name: Diagnose import
 on:
   push:
     branches: [dev/laughing-wozniak-6osme8]
-    paths: ['.github/diag/**', '.github/workflows/diag.yml', 'crates/**']
+    paths: ['.github/diag/**', '.github/workflows/diag.yml']
 permissions:
   contents: read
 jobs:
@@ -11,12 +11,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-15-intel, macos-26]
+        os: [macos-26-intel, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-        with: { submodules: recursive }
-      - run: rustup toolchain install 1.101.0 --profile minimal && rustup default 1.101.0
-      - run: CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo xtask bundle eight-plugin --release --locked
-      - run: bash .github/diag/run.sh
+      - run: bash .github/diag/panel.sh
