@@ -35,7 +35,7 @@ use zerosize_ui::{
 
 use crate::bg3d::Bg3d;
 use crate::engine::{EngineCmd, Shared, Telemetry};
-use crate::os_files::{self, UserSettings};
+use crate::os_files::{self, Picked, UserSettings};
 use crate::params::EightParams;
 use crate::scale;
 use crate::value_entry;
@@ -127,12 +127,12 @@ pub struct EditorUi {
     pub telemetry: Telemetry,
     pub rt_display: f32,
     pub last_rt_update: Instant,
-    pub eprom_rx: Mutex<mpsc::Receiver<PathBuf>>,
-    pub eprom_tx: mpsc::Sender<PathBuf>,
-    pub syx_in_rx: Mutex<mpsc::Receiver<PathBuf>>,
-    pub syx_in_tx: mpsc::Sender<PathBuf>,
-    pub syx_out_rx: Mutex<mpsc::Receiver<PathBuf>>,
-    pub syx_out_tx: mpsc::Sender<PathBuf>,
+    pub eprom_rx: Mutex<mpsc::Receiver<Picked>>,
+    pub eprom_tx: mpsc::Sender<Picked>,
+    pub syx_in_rx: Mutex<mpsc::Receiver<Picked>>,
+    pub syx_in_tx: mpsc::Sender<Picked>,
+    pub syx_out_rx: Mutex<mpsc::Receiver<Picked>>,
+    pub syx_out_tx: mpsc::Sender<Picked>,
 }
 
 impl EditorUi {
@@ -522,13 +522,13 @@ impl EditorUi {
         }
 
         // Async EPROM picker result
-        let eprom_paths: Vec<PathBuf> = self
+        let eprom_paths: Vec<Picked> = self
             .eprom_rx
             .lock()
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in eprom_paths {
-            match os_files::resolve_eprom_path(&path) {
+            match path.and_then(|path| os_files::resolve_eprom_path(&path)) {
                 Ok(resolved) => self.load_eprom(resolved),
                 Err(e) => {
                     self.status_msg = Some(e);
@@ -537,12 +537,19 @@ impl EditorUi {
         }
 
         // Async SysEx import result
-        let syx_in_paths: Vec<PathBuf> = self
+        let syx_in_paths: Vec<Picked> = self
             .syx_in_rx
             .lock()
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in syx_in_paths {
+            let path = match path {
+                Ok(path) => path,
+                Err(e) => {
+                    self.status_msg = Some(e);
+                    continue;
+                }
+            };
             match std::fs::read(&path) {
                 Ok(bytes) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -555,12 +562,19 @@ impl EditorUi {
         }
 
         // Async SysEx export result
-        let syx_out_paths: Vec<PathBuf> = self
+        let syx_out_paths: Vec<Picked> = self
             .syx_out_rx
             .lock()
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in syx_out_paths {
+            let path = match path {
+                Ok(path) => path,
+                Err(e) => {
+                    self.status_msg = Some(e);
+                    continue;
+                }
+            };
             let bytes = self.patch.to_sysex_stream();
             match std::fs::write(&path, &bytes) {
                 Ok(()) => {

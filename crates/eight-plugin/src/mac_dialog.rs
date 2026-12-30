@@ -1,0 +1,96 @@
+// SPDX-FileCopyrightText: 2026 Zerosize Audio
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! File dialogs on macOS that can't take the host down.
+//!
+//! macOS draws the file panel in a process of its own. When that process doesn't answer, `openPanel`
+//! blocks for about a minute and returns nil. That was seen on Intel Macs with macOS 26, in a program
+//! without any plugin too. rfd panics on the nil, and a panic on the host's main queue ends the host.
+//! So this asks for a panel first, and if there is none, has `osascript` show the dialog.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{class, msg_send};
+
+use crate::os_files::Picked;
+
+/// Set once macOS had no panel, so that the next dialog doesn't wait a minute for it again.
+static NO_PANEL: AtomicBool = AtomicBool::new(false);
+
+pub const OPEN: &str = "POSIX path of (choose file with prompt (item 1 of argv))";
+pub const SAVE: &str =
+    "POSIX path of (choose file name with prompt (item 1 of argv) default name (item 2 of argv))";
+
+/// Show `native`, or without a panel the dialog of the AppleScript expression `script`, which gets
+/// `args`. A cancelled dialog sends nothing.
+pub fn show(
+    native: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    script: &'static str,
+    args: Vec<String>,
+    tx: mpsc::Sender<Picked>,
+) {
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        if !NO_PANEL.load(Ordering::Relaxed) && has_panel() {
+            // The panel can still be missing when rfd asks for one itself.
+            if let Ok(path) = catch_unwind(AssertUnwindSafe(native)) {
+                if let Some(path) = path {
+                    let _ = tx.send(Ok(path));
+                }
+                return;
+            }
+        }
+        NO_PANEL.store(true, Ordering::Relaxed);
+        std::thread::spawn(move || {
+            if let Some(picked) = ask_osascript(script, &args) {
+                let _ = tx.send(picked);
+            }
+        });
+    });
+}
+
+/// Whether macOS gives this process a file panel. Main thread only.
+fn has_panel() -> bool {
+    // SAFETY: `+[NSOpenPanel openPanel]` takes nothing and returns an object or nil. It runs on the
+    // main queue, which is the main thread.
+    let panel: Option<Retained<AnyObject>> = unsafe { msg_send![class!(NSOpenPanel), openPanel] };
+    panel.is_some()
+}
+
+fn ask_osascript(script: &str, args: &[String]) -> Option<Picked> {
+    let output = Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            "on run argv",
+            "-e",
+            "activate",
+            "-e",
+            script,
+            "-e",
+            "end run",
+        ])
+        .args(args)
+        .output();
+    let failed = |why: String| Some(Err(format!("macOS SHOWS NO FILE DIALOG: {why}")));
+    match output {
+        Ok(out) if out.status.success() => {
+            let path = String::from_utf8_lossy(&out.stdout);
+            Some(Ok(PathBuf::from(path.trim_end_matches('\n'))))
+        }
+        Ok(out) => {
+            let why = String::from_utf8_lossy(&out.stderr);
+            // -128: the user cancelled.
+            if why.contains("(-128)") {
+                None
+            } else {
+                failed(why.trim().to_owned())
+            }
+        }
+        Err(e) => failed(e.to_string()),
+    }
+}
