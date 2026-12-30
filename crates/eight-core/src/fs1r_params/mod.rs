@@ -173,6 +173,12 @@ impl Param {
     /// The parameter under the current effect types. `None` if the current type doesn't use it.
     #[must_use]
     pub fn view(&self, state: &Fs1rState) -> Option<View> {
+        self.view_under([0x58, 0x5B, 0x5F].map(|at| state.perf_fx(at)))
+    }
+
+    /// The same under these types of the reverb, the variation and the insertion effect.
+    #[must_use]
+    pub fn view_under(&self, [reverb, variation, insertion]: [u8; 3]) -> Option<View> {
         let plain = View {
             name: self.name,
             min: self.min,
@@ -186,14 +192,14 @@ impl Param {
             return Some(plain);
         }
         let offset = usize::from(self.offset);
-        let (types, type_at, slot) = match offset {
-            80..96 => (&REVERB_PARAMS[..], 0x58, (offset - 80) / 2),
-            96..104 => (&REVERB_PARAMS[..], 0x58, offset - 96 + 8),
-            104..136 => (&VARIATION_PARAMS[..], 0x5B, (offset - 104) / 2),
-            136..168 => (&INSERTION_PARAMS[..], 0x5F, (offset - 136) / 2),
+        let (types, kind, slot) = match offset {
+            80..96 => (&REVERB_PARAMS[..], reverb, (offset - 80) / 2),
+            96..104 => (&REVERB_PARAMS[..], reverb, offset - 96 + 8),
+            104..136 => (&VARIATION_PARAMS[..], variation, (offset - 104) / 2),
+            136..168 => (&INSERTION_PARAMS[..], insertion, (offset - 136) / 2),
             _ => return Some(plain),
         };
-        let used = types.get(usize::from(state.perf_fx(type_at)))?[slot].as_ref()?;
+        let used = types.get(usize::from(kind))?[slot].as_ref()?;
         Some(View {
             name: used.name,
             min: used.min,

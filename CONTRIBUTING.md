@@ -5,12 +5,12 @@ Contributions are welcome — bug reports, DSP/UI fixes, Linux/Windows build fix
 ## Repository Rules
 
 1. **No new Yamaha data.** Never commit Yamaha EPROM dumps (`.bin`, `.rom`), factory `.syx` banks, or vendor PDFs. The clean-repo check (`./scripts/audit_clean_repo.sh`) must exit `0`. It checks file names in this repository only: not the FSVR submodule, and not tables written into source code. The Yamaha tables that are already here are listed in [NOTICE.md](NOTICE.md#yamaha-data); say where the data came from if you add or change a table.
-2. **Respect upstream FSVR.** `vendor/FSVR` is tracked as a git submodule. Fixes to the synthesis engine belong upstream at [musicastudio/FSVR](https://github.com/musicastudio/FSVR) rather than ad-hoc edits inside the submodule.
+2. **Respect upstream FSVR.** `vendor/FSVR` is tracked as a git submodule. Fixes to the synthesis engine belong upstream at [musicastudio/FSVR](https://github.com/musicastudio/FSVR) rather than ad-hoc edits inside the submodule. What XMOD needs is the one exception: [`crates/eight-core/patches/fsvr-xmod.patch`](crates/eight-core/patches/fsvr-xmod.patch), which `build.rs` applies to a copy. It must not change a sample while nothing is routed, and has to be made again when the submodule moves and it no longer applies.
 3. **License compatibility.** `eight-rs` is licensed under the **GNU GPL v3.0** (`GPL-3.0-only`), the version FSVR is under. All contributions must be compatible with GPLv3, and any new crate dependency must be GPLv3-compatible.
 
 ## Local Setup
 
-Requirements: **Rust 1.88+**, **CMake 3.24+**, and a **C++20 compiler**.
+Requirements: **Rust 1.89+**, **CMake 3.24+**, a **C++20 compiler** and **libclang**.
 
 ```sh
 git clone --recursive https://github.com/zerosize-audio/eight-rs.git

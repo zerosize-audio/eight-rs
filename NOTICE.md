@@ -34,6 +34,8 @@ The synthesis core is **[FSVR](https://github.com/musicastudio/FSVR)** (Formant 
 
 It is by Musica Studio, James Hansen (`jameshansen`), Wouter van Nifterick (`WouterVanNifterick`), Zhiyuan Wan (`rgwan`), Mario Kruselj (`mkruselj`) and the FSVR contributors.
 
+The build compiles a **modified** copy of it: `crates/eight-core/patches/fsvr-xmod.patch` adds the inputs and outputs that XMOD needs, made for eight-rs in December 2026 and under the same license. The submodule itself is unchanged.
+
 ## Other components
 
 | Component | Used for | License |

@@ -31,6 +31,47 @@ pub struct FsvrItem {
     pub fseq: c_int,
 }
 
+/// Moves a parameter, as `FsvrOffset` in FSVR's `engine/modulation.h`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FsvrOffset {
+    pub value: *const f32,
+    pub scale: f32,
+    pub at: u16,
+    pub lo: u16,
+    pub hi: u16,
+    pub block: u8,
+    pub part: u8,
+    pub op: u8,
+    pub shift: u8,
+    pub width: u8,
+    pub wide: u8,
+}
+
+/// What comes in and goes out while the engine renders, as `FsvrModulation` in FSVR's
+/// `engine/modulation.h`.
+#[repr(C)]
+pub struct FsvrModulation {
+    pub phase: [*const f32; 4],
+    pub pitch: [*const f32; 4],
+    pub formant: [*const f32; 4],
+    pub cutoff: [*const f32; 4],
+    pub level: [*const f32; 4],
+    pub pan: [*const f32; 4],
+    pub offsets: *const FsvrOffset,
+    pub count: i32,
+    pub voiced: [*mut f32; 8],
+    pub unvoiced: [*mut f32; 8],
+    pub part: [*mut f32; 4],
+    pub lfo1: *mut f32,
+    pub lfo2: *mut f32,
+    pub pitch_eg: *mut f32,
+    pub filter_eg: *mut f32,
+    pub voiced_eg: [*mut f32; 8],
+    pub unvoiced_eg: [*mut f32; 8],
+    pub fseq: *mut f32,
+}
+
 unsafe extern "C" {
     pub fn fsvr_create() -> *mut FsvrDeviceRaw;
     pub fn fsvr_destroy(dev: *mut FsvrDeviceRaw);
@@ -43,6 +84,21 @@ unsafe extern "C" {
         out_r: *mut f32,
         num_samples: c_int,
     );
+    pub fn fsvr_render(
+        dev: *mut FsvrDeviceRaw,
+        out_l: *mut f32,
+        out_r: *mut f32,
+        frames: c_int,
+        modulation: *const FsvrModulation,
+    );
+    pub fn fsvr_read(
+        dev: *mut FsvrDeviceRaw,
+        out_l: *mut f32,
+        out_r: *mut f32,
+        num_samples: c_int,
+    ) -> c_int;
+    pub fn fsvr_feed(dev: *mut FsvrDeviceRaw, l: *const f32, r: *const f32, frames: c_int);
+    pub fn fsvr_effect_type(dev: *const FsvrDeviceRaw, block: c_int) -> c_int;
     pub fn fsvr_set_gain(dev: *mut FsvrDeviceRaw, g: f64);
     pub fn fsvr_set_speed(dev: *mut FsvrDeviceRaw, speed: c_int);
     pub fn fsvr_set_filter_poly32(dev: *mut FsvrDeviceRaw, on: c_int);

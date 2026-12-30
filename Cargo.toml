@@ -10,7 +10,7 @@ exclude = ["vendor"]
 [workspace.package]
 version = "0.1.4"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "GPL-3.0-only"
 authors = ["Zerosize Audio <hello@zerosize.audio>"]
 repository = "https://github.com/zerosize-audio/eight-rs"
@@ -35,6 +35,9 @@ float_cmp = "allow"
 
 [workspace.dependencies]
 zerosize-randomize = { git = "https://github.com/zerosize-audio/randomize.git", branch = "main" }
+zerosize-xmod = { git = "https://github.com/zerosize-audio/mod.git", branch = "main" }
+zerosize-xmod-link = { git = "https://github.com/zerosize-audio/mod.git", branch = "main" }
+zerosize-xmod-ui = { git = "https://github.com/zerosize-audio/mod.git", branch = "main" }
 zerosize-ui = { git = "https://github.com/zerosize-audio/ui.git", branch = "main" }
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", branch = "master" }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git", branch = "master" }
