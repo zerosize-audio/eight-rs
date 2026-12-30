@@ -42,6 +42,11 @@ nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git", branch = 
 # Vendored egui-baseview (honours egui zoom_factor, PointerHold outward-drag fix,
 # restated_pointer zoom-restatement fix, texture-delta always painted) and
 # nih_plug / nih_plug_egui (public set_requested_size, HiDPI-correct resize, keyboard bridge).
+# Vendored baseview, so that a file dialog opened inside a frame doesn't end the host on macOS
+# (vendor/baseview/README.md).
+[patch."https://github.com/RustAudio/baseview.git"]
+baseview = { path = "vendor/baseview" }
+
 [patch."https://github.com/BillyDM/egui-baseview.git"]
 egui-baseview = { path = "vendor/egui-baseview" }
 

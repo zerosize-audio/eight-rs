@@ -35,7 +35,7 @@ use zerosize_ui::{
 use crate::bg3d::Bg3d;
 use crate::engine::{EngineCmd, Shared, Telemetry};
 use crate::igfx::ui::IgfxUiState;
-use crate::os_files::{self, UserSettings};
+use crate::os_files::{self, Picked, UserSettings};
 use crate::params::EightParams;
 use crate::scale;
 use crate::value_entry;
@@ -127,12 +127,12 @@ pub struct EditorUi {
     pub telemetry: Telemetry,
     pub rt_display: f32,
     pub last_rt_update: Instant,
-    pub eprom_rx: Mutex<mpsc::Receiver<PathBuf>>,
-    pub eprom_tx: mpsc::Sender<PathBuf>,
-    pub syx_in_rx: Mutex<mpsc::Receiver<PathBuf>>,
-    pub syx_in_tx: mpsc::Sender<PathBuf>,
-    pub syx_out_rx: Mutex<mpsc::Receiver<PathBuf>>,
-    pub syx_out_tx: mpsc::Sender<PathBuf>,
+    pub eprom_rx: Mutex<mpsc::Receiver<Picked>>,
+    pub eprom_tx: mpsc::Sender<Picked>,
+    pub syx_in_rx: Mutex<mpsc::Receiver<Picked>>,
+    pub syx_in_tx: mpsc::Sender<Picked>,
+    pub syx_out_rx: Mutex<mpsc::Receiver<Picked>>,
+    pub syx_out_tx: mpsc::Sender<Picked>,
 }
 
 impl EditorUi {
@@ -525,13 +525,13 @@ impl EditorUi {
         }
 
         // Async EPROM picker result
-        let eprom_paths: Vec<PathBuf> = self
+        let eprom_paths: Vec<Picked> = self
             .eprom_rx
             .lock()
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in eprom_paths {
-            match os_files::resolve_eprom_path(&path) {
+            match path.and_then(|path| os_files::resolve_eprom_path(&path)) {
                 Ok(resolved) => self.load_eprom(resolved),
                 Err(e) => {
                     self.status_msg = Some(e);
@@ -540,12 +540,19 @@ impl EditorUi {
         }
 
         // Async SysEx import result
-        let syx_in_paths: Vec<PathBuf> = self
+        let syx_in_paths: Vec<Picked> = self
             .syx_in_rx
             .lock()
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in syx_in_paths {
+            let path = match path {
+                Ok(path) => path,
+                Err(e) => {
+                    self.status_msg = Some(e);
+                    continue;
+                }
+            };
             match std::fs::read(&path) {
                 Ok(bytes) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -558,12 +565,19 @@ impl EditorUi {
         }
 
         // Async SysEx export result
-        let syx_out_paths: Vec<PathBuf> = self
+        let syx_out_paths: Vec<Picked> = self
             .syx_out_rx
             .lock()
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in syx_out_paths {
+            let path = match path {
+                Ok(path) => path,
+                Err(e) => {
+                    self.status_msg = Some(e);
+                    continue;
+                }
+            };
             let bytes = self.patch.to_sysex_stream();
             match std::fs::write(&path, &bytes) {
                 Ok(()) => {
@@ -576,8 +590,31 @@ impl EditorUi {
         }
     }
 
+    /// Import the files dropped on the window, each by its extension.
+    fn take_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        for path in dropped.into_iter().filter_map(|file| file.path) {
+            let tx = match path.extension().and_then(|ext| ext.to_str()) {
+                Some(ext) if ext.eq_ignore_ascii_case("syx") => &self.syx_in_tx,
+                Some(ext)
+                    if ["bin", "rom", "zip"]
+                        .iter()
+                        .any(|e| ext.eq_ignore_ascii_case(e)) =>
+                {
+                    &self.eprom_tx
+                }
+                _ => {
+                    self.status_msg = Some("DROP A .SYX, .BIN, .ROM OR .ZIP FILE".to_owned());
+                    continue;
+                }
+            };
+            let _ = tx.send(Ok(path));
+        }
+    }
+
     /// Render one full `1280 × 960` logical frame inside `CentralPanel`.
     pub fn show(&mut self, ctx: &egui::Context, setter: Option<&ParamSetter<'_>>) {
+        self.take_dropped_files(ctx);
         self.poll_background();
 
         if self.page == Page::Analyzer as usize {

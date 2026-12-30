@@ -32,7 +32,7 @@ Download the zip for your system from the [latest release](https://github.com/ze
 You don't need an EPROM to play. It adds the factory library: 384 performances, 1,408 voices (256 native and 1,152 from the DX7) and 90 formant sequences.
 
 1. Get a v1.20 EPROM image, which is 2 MB. You can dump the one in your own FS1R, or try finding it on websites like [dbwbp.com](https://dbwbp.com/) and others. Yamaha doesn't offer it as a download, and this project can't give you one. Those sites have nothing to do with this project, and the image is Yamaha's copyright, so check what the law where you live allows.
-2. In the plugin, open **SETUP** and click **CHOOSE EPROM / .ZIP**.
+2. In the plugin, open **SETUP** and click **CHOOSE EPROM / .ZIP**, or drop the file on the plugin window.
 3. Pick the `.bin` or `.rom` file, or a `.zip` with it inside. The choice is remembered for new plugin instances too.
 
 Please don't put the image in an issue here.
@@ -43,7 +43,7 @@ Please don't put the image in an issue here.
 
 ![The PROGRAMS page](docs/media/programs.png)
 
-- **IMPORT .SYX** loads FS1R performances, voices and formant sequences, DX7 voices and 32-voice banks, and DX7II and TX802 performances. A file with several patches opens as a list under **.SYX FILE** on the **BANK** bar of **PROGRAMS**, with the first one loaded; click any other to load it. A file made with **EXPORT** comes back whole.
+- **IMPORT .SYX**, or a `.syx` file dropped on the plugin window, loads FS1R performances, voices and formant sequences, DX7 voices and 32-voice banks, and DX7II and TX802 performances. A file with several patches opens as a list under **.SYX FILE** on the **BANK** bar of **PROGRAMS**, with the first one loaded; click any other to load it. A file made with **EXPORT** comes back whole.
 - A performance from a bank can use voices that aren't in the file. Load your EPROM for the preset ones; the status line says if something is missing.
 - **EXPORT .SYX** writes the performance and its four voices as standard FS1R bulk dumps.
 - **NAME** renames the patch, and **REVERT** goes back to the one you loaded.

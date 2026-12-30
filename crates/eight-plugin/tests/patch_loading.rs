@@ -606,3 +606,31 @@ fn every_page_draws_for_every_init_patch_and_with_an_fseq() {
         assert_eq!(rig.ed.patch, before, "drawing changed the patch");
     }
 }
+
+#[test]
+fn a_file_dropped_on_the_window_is_imported_by_its_extension() {
+    let dir = std::env::temp_dir().join(format!("eight-rs-drop-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut rig = Rig::new();
+    let ctx = nih_plug_egui::egui::Context::default();
+    eight_plugin::params::fs1r_skin().install(&ctx);
+    let mut drop = |name: &str, bytes: &[u8]| {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let input = nih_plug_egui::egui::RawInput {
+            dropped_files: vec![nih_plug_egui::egui::DroppedFile {
+                path: Some(path),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| rig.ed.show(ctx, None));
+        rig.ed.status_msg.clone().unwrap_or_default()
+    };
+    let syx = drop("F.SYX", &bulk_dump(0x60, 0, 0, &fseq("TALKING ")));
+    assert!(syx.contains("TALKING"), "{syx}");
+    let short = drop("short.bin", &[0; 16]);
+    assert!(short.contains("EPROM"), "{short}");
+    assert!(drop("notes.txt", b"").contains("DROP A .SYX"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
