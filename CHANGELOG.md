@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- **TYPE** on **HOME** says what **RANDOM** should make: one of 16 kinds of sound, such as a bass, a pad or a kick, or anything at all. A bass sounds an octave under the key, and **AUDITION** plays it an octave lower. **SEQUENCE** makes tight sounds to play sequences with, without a rhythm of their own. **TYPE** starts on **SYNTH**.
+- **TYPE** on **HOME** says what **RANDOM** should make: one of 16 kinds of sound, such as a bass, a pad or a kick. Click one in the list and it makes a sound of that kind. A bass sounds an octave under the key, and **AUDITION** plays it an octave lower. **SEQUENCE** makes tight sounds to play sequences with, without a rhythm of their own. **TYPE** starts on **SYNTH**.
 - **ALL PARAMS** page: every parameter of the FS1R, system settings and controllers included, with a search field.
 - **FX** shows all settings of the chosen reverb, variation and insertion effect, by name and in their units. The master EQ shows Hz and Q.
 

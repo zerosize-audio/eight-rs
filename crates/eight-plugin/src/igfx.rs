@@ -111,10 +111,11 @@ static SENDS: LazyLock<[usize; 2]> = LazyLock::new(|| {
 pub const IGFX_MAGIC: [u8; 4] = *b"IGFX";
 /// Supported binary format version.
 pub const IGFX_VERSION: u16 = 1;
-/// Canonical number of IGFX sound categories.
+/// How many sound categories the model has. One more than [`IgfxCategory::ALL`]: number 14 repeats
+/// sounds of the others, so the plugin leaves it out.
 pub const NUM_CATEGORIES: usize = 17;
 
-/// The 17 canonical IGFX sound categories in fixed index order.
+/// The types of sound to choose from, by their number in the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum IgfxCategory {
@@ -132,14 +133,13 @@ pub enum IgfxCategory {
     Percussion = 11,
     Hat = 12,
     Cymbal = 13,
-    Random = 14,
     Atonal = 15,
     Weird = 16,
 }
 
 impl IgfxCategory {
-    /// All 17 categories in canonical model index order.
-    pub const ALL: [Self; NUM_CATEGORIES] = [
+    /// All types, in the order of the model.
+    pub const ALL: [Self; NUM_CATEGORIES - 1] = [
         Self::Synth,
         Self::Bass,
         Self::Pad,
@@ -154,32 +154,43 @@ impl IgfxCategory {
         Self::Percussion,
         Self::Hat,
         Self::Cymbal,
-        Self::Random,
         Self::Atonal,
         Self::Weird,
     ];
 
-    /// Logical UI groups for the `zerosize_ui::Popover` 17-category picker.
-    pub const UI_GROUPS: [(&'static str, &'static [Self]); 4] = [
+    /// The types in the columns of the **TYPE** list.
+    pub const UI_GROUPS: [(&'static str, &'static [Self]); 3] = [
         (
             "MELODIC",
-            &[Self::Synth, Self::Bass, Self::Pad, Self::Lead, Self::Keys],
+            &[
+                Self::Synth,
+                Self::Bass,
+                Self::Pad,
+                Self::Lead,
+                Self::Keys,
+                Self::Sequence,
+            ],
         ),
         (
-            "TEXTURE & MOTION",
-            &[Self::Ambient, Self::Sequence, Self::Sfx, Self::Experimental],
-        ),
-        (
-            "PERCUSSION",
+            "DRUMS",
             &[
                 Self::Kick,
                 Self::Snare,
-                Self::Percussion,
                 Self::Hat,
                 Self::Cymbal,
+                Self::Percussion,
             ],
         ),
-        ("WILDCARD", &[Self::Random, Self::Atonal, Self::Weird]),
+        (
+            "TEXTURE",
+            &[
+                Self::Ambient,
+                Self::Sfx,
+                Self::Atonal,
+                Self::Weird,
+                Self::Experimental,
+            ],
+        ),
     ];
 
     #[must_use]
@@ -188,12 +199,8 @@ impl IgfxCategory {
     }
 
     #[must_use]
-    pub const fn from_index(idx: usize) -> Option<Self> {
-        if idx < NUM_CATEGORIES {
-            Some(Self::ALL[idx])
-        } else {
-            None
-        }
+    pub fn from_index(idx: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.index() == idx)
     }
 
     #[must_use]
@@ -213,7 +220,6 @@ impl IgfxCategory {
             Self::Percussion => "percussion",
             Self::Hat => "hat",
             Self::Cymbal => "cymbal",
-            Self::Random => "random",
             Self::Atonal => "atonal",
             Self::Weird => "weird",
         }
@@ -236,20 +242,9 @@ impl IgfxCategory {
             Self::Percussion => "PERCUSSION",
             Self::Hat => "HAT",
             Self::Cymbal => "CYMBAL",
-            Self::Random => "RANDOM",
             Self::Atonal => "ATONAL",
             Self::Weird => "WEIRD",
         }
-    }
-
-    #[must_use]
-    pub const fn next(self) -> Self {
-        Self::ALL[(self as usize + 1) % NUM_CATEGORIES]
-    }
-
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        Self::ALL[(self as usize + NUM_CATEGORIES - 1) % NUM_CATEGORIES]
     }
 }
 
@@ -1296,15 +1291,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn categories_cover_all_17_in_ui_groups() {
-        let mut seen = [false; NUM_CATEGORIES];
-        for (_, cats) in IgfxCategory::UI_GROUPS {
-            for &c in cats {
-                assert!(!seen[c.index()], "duplicate category {c:?}");
-                seen[c.index()] = true;
-            }
-        }
-        assert!(seen.iter().all(|&s| s), "missing category from UI_GROUPS");
+    fn the_list_has_every_type_once() {
+        let mut listed: Vec<_> = IgfxCategory::UI_GROUPS
+            .iter()
+            .flat_map(|(_, types)| types.iter().map(|t| t.index()))
+            .collect();
+        listed.sort_unstable();
+        assert_eq!(listed, IgfxCategory::ALL.map(IgfxCategory::index));
     }
 
     #[test]

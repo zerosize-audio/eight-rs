@@ -93,7 +93,7 @@ fn scope_isolation_respects_ops_filter_fx_boundaries() {
 }
 
 #[test]
-fn all_17_categories_render_usable_audio_on_real_fsvr() {
+fn all_types_render_usable_audio_on_real_fsvr() {
     let model = IgfxModel::load_embedded();
     let mut rng = IgfxRng::new(0xCAFE_BABE_0000_0042);
     let mut dev = FsvrDevice::new();
@@ -183,7 +183,7 @@ fn all_17_categories_render_usable_audio_on_real_fsvr() {
         );
     }
 
-    let overall_rate = (total_usable as f64) / ((NUM_CATEGORIES * samples_per_cat) as f64);
+    let overall_rate = (total_usable as f64) / ((IgfxCategory::ALL.len() * samples_per_cat) as f64);
     assert!(
         overall_rate >= 0.85,
         "Rust-generated real-FSVR overall usability too low: {overall_rate:.3} (min_cat={min_cat_usable}/{samples_per_cat})"
@@ -292,7 +292,7 @@ fn body(patch: &Fs1rState, note: u8) -> (f32, f32) {
     dev.process(&mut l, &mut r);
 
     // Every eighth of a semitone from 27 Hz, on every fourth sample.
-    let mono: Vec<f32> = (l.chunks_exact(4).zip(r.chunks_exact(4)))
+    let mono: Vec<f32> = (l.as_chunks::<4>().0.iter().zip(r.as_chunks::<4>().0))
         .map(|(l, r)| l.iter().chain(r).sum())
         .collect();
     let len = mono.len() as f32;
@@ -629,7 +629,9 @@ fn python_vs_rust_numerical_parity() {
         );
         let mut max_x1_err = 0.0_f32;
         for case in &pf.cases {
-            let cat = IgfxCategory::from_index(case.cat_id).expect("valid category");
+            let Some(cat) = IgfxCategory::from_index(case.cat_id) else {
+                continue; // the one the plugin leaves out
+            };
             let x1 = model.sample_latent_from_noise(&case.z0, cat, &mut scratch);
             for (&a, &b) in x1.iter().zip(case.x1.iter()) {
                 max_x1_err = max_x1_err.max((a - b).abs());
