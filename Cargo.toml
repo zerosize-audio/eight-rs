@@ -34,6 +34,7 @@ module_name_repetitions = "allow"
 float_cmp = "allow"
 
 [workspace.dependencies]
+zerosize-randomize = { git = "https://github.com/zerosize-audio/randomize.git", branch = "main" }
 zerosize-ui = { git = "https://github.com/zerosize-audio/ui.git", branch = "main" }
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", branch = "master" }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git", branch = "master" }

@@ -408,7 +408,7 @@ fn main() {
         snap.set_page(Page::Home);
         capture_page(&mut gl, &ctx, &mut snap, &out_dir, "01_home.png", 1.0);
         snap.editor.igfx.category = eight_plugin::igfx::IgfxCategory::Bass;
-        eight_plugin::editor::igfx_ui::set_types_open(&ctx, true);
+        eight_plugin::igfx::ui::set_types_open(&ctx, true);
         capture_page(
             &mut gl,
             &ctx,
