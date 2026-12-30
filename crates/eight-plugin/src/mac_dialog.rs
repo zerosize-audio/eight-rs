@@ -106,13 +106,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_path_comes_back_from_osascript_as_it_was() {
-        let path = "/tmp/FS1R ü \"v1.20\".bin";
+    fn the_path_from_osascript_opens_the_picked_file() {
+        // macOS may spell the ü differently in the path it gives back, but it is the same file.
+        let name = format!("eight-rs {} ü \"v1.20\".bin", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, b"picked").unwrap();
         let script = "POSIX path of (POSIX file (item 1 of argv))";
-        assert_eq!(
-            ask_osascript(script, &[path.to_owned()]),
-            Some(Ok(PathBuf::from(path)))
-        );
+        let picked = ask_osascript(script, &[path.to_str().unwrap().to_owned()]);
+        let read = std::fs::read(picked.unwrap().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read.unwrap(), b"picked");
     }
 
     #[test]
