@@ -1,0 +1,19 @@
+# Temporary: does importing an EPROM crash the host on Intel Macs?
+name: Diagnose import
+on:
+  push:
+    branches: [dev/laughing-wozniak-6osme8]
+    paths: ['.github/diag/**', '.github/workflows/diag.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash .github/diag/run.sh
