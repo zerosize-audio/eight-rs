@@ -94,3 +94,25 @@ fn ask_osascript(script: &str, args: &[String]) -> Option<Picked> {
         Err(e) => failed(e.to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_comes_back_from_osascript_as_it_was() {
+        let path = "/tmp/FS1R ü \"v1.20\".bin";
+        let script = "POSIX path of (POSIX file (item 1 of argv))";
+        assert_eq!(
+            ask_osascript(script, &[path.to_owned()]),
+            Some(Ok(PathBuf::from(path)))
+        );
+    }
+
+    #[test]
+    fn a_cancelled_dialog_picks_nothing_and_an_error_is_told() {
+        assert_eq!(ask_osascript("error number -128", &[]), None);
+        let told = ask_osascript("error \"no screen\"", &[]);
+        assert!(matches!(told, Some(Err(why)) if why.contains("no screen")));
+    }
+}
