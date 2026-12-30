@@ -6,11 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-30
+
 ### Added
 
 - **TYPE** on **HOME** says what **RANDOM** should make: one of 16 kinds of sound, such as a bass, a pad or a kick. Click one in the list and it makes a sound of that kind. A bass sounds an octave under the key, and **AUDITION** plays it an octave lower. **SEQUENCE** makes tight sounds to play sequences with, without a rhythm of their own. **TYPE** starts on **SYNTH**.
 - **ALL PARAMS** page: every parameter of the FS1R, system settings and controllers included, with a search field.
 - **FX** shows all settings of the chosen reverb, variation and insertion effect, by name and in their units. The master EQ shows Hz and Q.
+- An EPROM image or a `.syx` file can be dropped on the plugin window.
 
 ### Changed
 
@@ -22,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - The Init patches had their effects at the lowest settings, for example a 0.3 s hall and a delay without delay time. They now have the settings that the FS1R gives these effects.
 - Edits reach the sound engine whatever the FS1R's device number is.
+- On macOS, a file dialog that opened while the plugin drew a frame crashed the DAW. If macOS gives the plugin no dialog, another one comes up instead.
 
 ## [0.1.2] - 2026-12-28
 
