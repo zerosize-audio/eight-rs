@@ -39,7 +39,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
             rule(ui);
             body(
                 ui,
-                "eight-rs starts immediately with clean algorithmic Init patches. Load a 2 MB v1.20 EPROM image dumped from your own FS1R (.bin / .rom / .zip) to unlock all 384 factory Performances, 1,408 Voices, and 90 Formant Sequences.",
+                "eight-rs starts immediately with clean algorithmic Init patches. Load a 2 MB v1.20 EPROM image dumped from your own FS1R (.bin / .rom / .zip) to unlock all 384 factory Performances, 1,408 Voices, and 90 Formant Sequences. You can also drop it on this window.",
             );
 
             let path_str = ed.settings.eprom_path.as_ref().map_or_else(

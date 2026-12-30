@@ -7,6 +7,7 @@ The next release of eight-rs makes **RANDOM** play finished sounds of the kind y
 - After **IMPORT .SYX** of a bank, the status line says that all its patches are listed, and an import on **SETUP** goes to the list.
 - Edits reach the sound engine whatever the FS1R's device number is.
 - Choosing a file no longer crashes the DAW on Macs where macOS has no file dialog to give, seen on Intel Macs with macOS 26. The dialog can take a minute to open there the first time.
+- An EPROM image or a `.syx` file can be dropped on the plugin window.
 
 Before you install:
 

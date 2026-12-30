@@ -587,8 +587,31 @@ impl EditorUi {
         }
     }
 
+    /// Import the files dropped on the window, each by its extension.
+    fn take_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        for path in dropped.into_iter().filter_map(|file| file.path) {
+            let tx = match path.extension().and_then(|ext| ext.to_str()) {
+                Some(ext) if ext.eq_ignore_ascii_case("syx") => &self.syx_in_tx,
+                Some(ext)
+                    if ["bin", "rom", "zip"]
+                        .iter()
+                        .any(|e| ext.eq_ignore_ascii_case(e)) =>
+                {
+                    &self.eprom_tx
+                }
+                _ => {
+                    self.status_msg = Some("DROP A .SYX, .BIN, .ROM OR .ZIP FILE".to_owned());
+                    continue;
+                }
+            };
+            let _ = tx.send(Ok(path));
+        }
+    }
+
     /// Render one full `1280 × 960` logical frame inside `CentralPanel`.
     pub fn show(&mut self, ctx: &egui::Context, setter: Option<&ParamSetter<'_>>) {
+        self.take_dropped_files(ctx);
         self.poll_background();
 
         if self.page == Page::Analyzer as usize {

@@ -6,7 +6,8 @@
 //! macOS draws the file panel in a process of its own. When that process doesn't answer, `openPanel`
 //! blocks for about a minute and returns nil. That was seen on Intel Macs with macOS 26, in a program
 //! without any plugin too. rfd panics on the nil, and a panic on the host's main queue ends the host.
-//! So this asks for a panel first, and if there is none, has `osascript` show the dialog.
+//! So this asks for a panel first, and if there is none, has `osascript` show the dialog, which waits
+//! for the panel for as long as it takes, and in a process of its own.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -46,6 +47,11 @@ pub fn show(
             }
         }
         NO_PANEL.store(true, Ordering::Relaxed);
+        if script == OPEN {
+            let _ = tx.send(Err(
+                "macOS IS SLOW TO SHOW ITS FILE DIALOG. YOU CAN DROP THE FILE HERE".to_owned(),
+            ));
+        }
         std::thread::spawn(move || {
             if let Some(picked) = ask_osascript(script, &args) {
                 let _ = tx.send(picked);

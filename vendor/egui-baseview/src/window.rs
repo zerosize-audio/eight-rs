@@ -545,6 +545,34 @@ where
                         modifiers: self.egui_input.modifiers,
                     });
                 }
+                // Files dragged over the window and dropped on it, as egui's own backends tell them.
+                baseview::MouseEvent::DragEntered { data, .. }
+                | baseview::MouseEvent::DragMoved { data, .. } => {
+                    self.egui_input.hovered_files = drop_paths(data)
+                        .map(|path| egui::HoveredFile {
+                            path: Some(path),
+                            ..Default::default()
+                        })
+                        .collect();
+                    if self.egui_input.hovered_files.is_empty() {
+                        return EventStatus::Ignored;
+                    }
+                    return EventStatus::AcceptDrop(baseview::DropEffect::Copy);
+                }
+                baseview::MouseEvent::DragLeft => self.egui_input.hovered_files.clear(),
+                baseview::MouseEvent::DragDropped { data, .. } => {
+                    self.egui_input.hovered_files.clear();
+                    self.egui_input
+                        .dropped_files
+                        .extend(drop_paths(data).map(|path| egui::DroppedFile {
+                            path: Some(path),
+                            ..Default::default()
+                        }));
+                    if self.egui_input.dropped_files.is_empty() {
+                        return EventStatus::Ignored;
+                    }
+                    return EventStatus::AcceptDrop(baseview::DropEffect::Copy);
+                }
                 baseview::MouseEvent::CursorEntered => self.pointer_hold.entered(),
                 baseview::MouseEvent::CursorLeft => {
                     if self.pointer_hold.cursor_left() {
@@ -552,7 +580,6 @@ where
                         self.egui_input.events.push(egui::Event::PointerGone);
                     }
                 }
-                _ => {}
             },
             baseview::Event::Keyboard(event) => {
                 use keyboard_types::Code;
@@ -781,4 +808,12 @@ fn calculate_screen_rect(physical_size: PhySize, points_per_pixel: f32) -> Rect 
         physical_size.height as f32 * points_per_pixel,
     );
     Rect::from_min_size(Pos2::new(0f32, 0f32), vec2(logical_size.0, logical_size.1))
+}
+
+fn drop_paths(data: &baseview::DropData) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+    let files: &[std::path::PathBuf] = match data {
+        baseview::DropData::None => &[],
+        baseview::DropData::Files(files) => files,
+    };
+    files.iter().cloned()
 }
