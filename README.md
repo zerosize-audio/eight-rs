@@ -54,7 +54,7 @@ Your DAW project saves the whole edited patch.
 
 - **HOME** has eight knobs you can automate from the DAW, the signal chain (click a block to open its page), and **RANDOM**, which makes a new patch.
 
-  **TYPE** says what **RANDOM** should make: a bass, a pad, a kick, something weird or one of 12 others, or anything at all. **AMOUNT** sets how far it moves from the current patch, and **SCOPE** keeps it to the operators, the filter or the effects. It sets 712 parameters, but leaves the volume, pan, MIDI channels, controllers and formant sequence alone. **UNDO** takes it back.
+  **TYPE** says what **RANDOM** should make: a bass, a pad, a kick, something weird or one of 12 others. **AMOUNT** sets how far it moves from the current patch, and **SCOPE** keeps it to the operators, the filter or the effects. It sets 712 parameters, but leaves the volume, pan and controllers alone. With **AMOUNT** at 100% and **SCOPE** on ALL you get one whole new sound: the other parts and the formant sequence are turned off, and the part plays on every key and on the main MIDI channel. Turn parts back on in **PARTS**. **UNDO** takes it back.
 
 - **PARTS** sets up the four parts: volume, pan, tuning, note range, portamento and sends. The eight controller sets below decide what the mod wheel, knobs and other sources move.
 - **OPS** edits the eight FM operators, with the 88 algorithms drawn as a graph and a live plot of each operator's waveform.

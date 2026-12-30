@@ -267,7 +267,7 @@ mod cgl {
                 let dst = y * row_bytes;
                 flipped[dst..dst + row_bytes].copy_from_slice(&raw[src..src + row_bytes]);
             }
-            for px in flipped.chunks_exact_mut(4) {
+            for px in flipped.as_chunks_mut::<4>().0 {
                 px[3] = 255;
             }
             flipped
@@ -408,11 +408,7 @@ fn main() {
         snap.set_page(Page::Home);
         capture_page(&mut gl, &ctx, &mut snap, &out_dir, "01_home.png", 1.0);
         snap.editor.igfx.category = eight_plugin::igfx::IgfxCategory::Bass;
-        zerosize_ui::Stepper::set_list_open(
-            &ctx,
-            eight_plugin::editor::igfx_ui::CAT_STEPPER_SALT,
-            true,
-        );
+        eight_plugin::editor::igfx_ui::set_types_open(&ctx, true);
         capture_page(
             &mut gl,
             &ctx,

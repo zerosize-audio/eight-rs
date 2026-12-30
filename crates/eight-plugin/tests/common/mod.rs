@@ -52,6 +52,34 @@ impl Window {
         }
     }
 
+    #[allow(dead_code, reason = "not every test looks for a text")]
+    pub fn shows(&mut self, text: &str) -> bool {
+        self.places(text).next().is_some()
+    }
+
+    /// Where the text stands that is painted last, so on top of the others.
+    #[allow(dead_code, reason = "not every test looks for a text")]
+    pub fn place_of_last(&mut self, text: &str) -> Pos2 {
+        self.places(text)
+            .last()
+            .unwrap_or_else(|| panic!("no {text} on the page"))
+    }
+
+    fn places(&mut self, text: &str) -> impl Iterator<Item = Pos2> {
+        let glyphs = glyphs(&self.frame(vec![]));
+        let n = text.len();
+        let found: Vec<_> = glyphs
+            .windows(n)
+            .filter(|row| {
+                row.iter()
+                    .map(|(c, _)| c.as_str())
+                    .eq(text.split("").filter(|c| !c.is_empty()))
+            })
+            .map(|row| row[0].1.center())
+            .collect();
+        found.into_iter()
+    }
+
     /// What stands in the row after this name, and where it starts.
     pub fn button(&mut self, name: &str) -> (String, Pos2) {
         let glyphs = glyphs(&self.frame(vec![]));

@@ -29,6 +29,14 @@ pub const MODEL_BYTES: &[u8] = include_bytes!("../assets/igfx-eight.igfx");
 /// Expected FNV-1a 64-bit schema hash matching `igfx/param_manifest.json`.
 pub const EXPECTED_SCHEMA_HASH: u64 = IGFX_SCHEMA_HASH;
 
+/// Where the last level of the pitch envelope is among the parameters: held notes stay there.
+static PITCH_SETTLES: LazyLock<usize> = LazyLock::new(|| {
+    SLOTS
+        .iter()
+        .position(|slot| slot.param.id == "voice.peg.l3")
+        .expect("the presets have a pitch envelope")
+});
+
 /// Where the note shifts of the part and of the voice are among the parameters.
 static NOTE_SHIFTS: LazyLock<[usize; 2]> = LazyLock::new(|| {
     ["part.note_shift", "voice.note_shift"].map(|id| {
@@ -39,14 +47,75 @@ static NOTE_SHIFTS: LazyLock<[usize; 2]> = LazyLock::new(|| {
     })
 });
 
+/// How far a kick's parameters may go up: every operator starts with the hit and ends in silence, soon
+/// enough for nothing to swell up or ring on under or after it.
+static KICK_LIMITS: LazyLock<Vec<(usize, f32)>> = LazyLock::new(|| {
+    let limit = |id: &str| match id {
+        "part.decay" | "part.release" => Some(64.0), // the middle: as long as the operators say
+        _ => match id.strip_prefix("op.")?.split_once('.')?.1 {
+            "eg_l3" | "eg_l4" => Some(0.0),
+            // A slow start would swell up after the hit.
+            "eg_t1" => Some(25.0),
+            "eg_hold" => Some(5.0),
+            "eg_t2" | "eg_t3" | "eg_t4" => Some(46.0),
+            _ => None,
+        },
+    };
+    let limits = SLOTS.iter().enumerate();
+    limits
+        .filter_map(|(i, slot)| Some((i, limit(slot.param.id)?)))
+        .collect()
+});
+
+/// The release times of a pad's operators and noise, and the levels they release to.
+static PAD_RELEASES: LazyLock<(Vec<usize>, Vec<usize>)> = LazyLock::new(|| {
+    let all = |end: &str| {
+        let slots = SLOTS.iter().enumerate();
+        slots
+            .filter(|(_, slot)| slot.param.id.starts_with("op") && slot.param.id.ends_with(end))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    (all(".eg_t4"), all(".eg_l4"))
+});
+
+/// The shortest and the longest release of a pad's operators: it fades slowly, but it does end.
+const PAD_RELEASE: (f32, f32) = (58.0, 68.0);
+
+/// What would give a held note a rhythm of its own, and its neutral value. **SEQUENCE** makes sounds to
+/// play sequences with, and the rhythm is up to the sequencer.
+static STILL: LazyLock<Vec<(usize, f32)>> = LazyLock::new(|| {
+    let still = |id: &str| match id {
+        "voice.lfo1.pitch" | "voice.lfo1.amp" | "voice.lfo1.freq" | "voice.filter.lfo1"
+        | "voice.filter.lfo2" | "part.pan_lfo" | "part.var_send" => Some(0.0),
+        "part.lfo1_pmod" | "part.lfo2_depth" => Some(64.0), // the middle
+        _ => None,
+    };
+    let slots = SLOTS.iter().enumerate();
+    slots
+        .filter_map(|(i, slot)| Some((i, still(slot.param.id)?)))
+        .collect()
+});
+
+/// The sends to the reverb and the variation effect. A bass has neither, or its low end blurs.
+static SENDS: LazyLock<[usize; 2]> = LazyLock::new(|| {
+    ["part.rev_send", "part.var_send"].map(|id| {
+        SLOTS
+            .iter()
+            .position(|slot| slot.param.id == id)
+            .expect("the presets have both sends")
+    })
+});
+
 /// Magic bytes at offset 0 of every `.igfx` file.
 pub const IGFX_MAGIC: [u8; 4] = *b"IGFX";
 /// Supported binary format version.
 pub const IGFX_VERSION: u16 = 1;
-/// Canonical number of IGFX sound categories.
+/// How many sound categories the model has. One more than [`IgfxCategory::ALL`]: number 14 repeats
+/// sounds of the others, so the plugin leaves it out.
 pub const NUM_CATEGORIES: usize = 17;
 
-/// The 17 canonical IGFX sound categories in fixed index order.
+/// The types of sound to choose from, by their number in the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum IgfxCategory {
@@ -64,14 +133,13 @@ pub enum IgfxCategory {
     Percussion = 11,
     Hat = 12,
     Cymbal = 13,
-    Random = 14,
     Atonal = 15,
     Weird = 16,
 }
 
 impl IgfxCategory {
-    /// All 17 categories in canonical model index order.
-    pub const ALL: [Self; NUM_CATEGORIES] = [
+    /// All types, in the order of the model.
+    pub const ALL: [Self; NUM_CATEGORIES - 1] = [
         Self::Synth,
         Self::Bass,
         Self::Pad,
@@ -86,32 +154,43 @@ impl IgfxCategory {
         Self::Percussion,
         Self::Hat,
         Self::Cymbal,
-        Self::Random,
         Self::Atonal,
         Self::Weird,
     ];
 
-    /// Logical UI groups for the `zerosize_ui::Popover` 17-category picker.
-    pub const UI_GROUPS: [(&'static str, &'static [Self]); 4] = [
+    /// The types in the columns of the **TYPE** list.
+    pub const UI_GROUPS: [(&'static str, &'static [Self]); 3] = [
         (
             "MELODIC",
-            &[Self::Synth, Self::Bass, Self::Pad, Self::Lead, Self::Keys],
+            &[
+                Self::Synth,
+                Self::Bass,
+                Self::Pad,
+                Self::Lead,
+                Self::Keys,
+                Self::Sequence,
+            ],
         ),
         (
-            "TEXTURE & MOTION",
-            &[Self::Ambient, Self::Sequence, Self::Sfx, Self::Experimental],
-        ),
-        (
-            "PERCUSSION",
+            "DRUMS",
             &[
                 Self::Kick,
                 Self::Snare,
-                Self::Percussion,
                 Self::Hat,
                 Self::Cymbal,
+                Self::Percussion,
             ],
         ),
-        ("WILDCARD", &[Self::Random, Self::Atonal, Self::Weird]),
+        (
+            "TEXTURE",
+            &[
+                Self::Ambient,
+                Self::Sfx,
+                Self::Atonal,
+                Self::Weird,
+                Self::Experimental,
+            ],
+        ),
     ];
 
     #[must_use]
@@ -120,12 +199,8 @@ impl IgfxCategory {
     }
 
     #[must_use]
-    pub const fn from_index(idx: usize) -> Option<Self> {
-        if idx < NUM_CATEGORIES {
-            Some(Self::ALL[idx])
-        } else {
-            None
-        }
+    pub fn from_index(idx: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.index() == idx)
     }
 
     #[must_use]
@@ -145,7 +220,6 @@ impl IgfxCategory {
             Self::Percussion => "percussion",
             Self::Hat => "hat",
             Self::Cymbal => "cymbal",
-            Self::Random => "random",
             Self::Atonal => "atonal",
             Self::Weird => "weird",
         }
@@ -168,20 +242,9 @@ impl IgfxCategory {
             Self::Percussion => "PERCUSSION",
             Self::Hat => "HAT",
             Self::Cymbal => "CYMBAL",
-            Self::Random => "RANDOM",
             Self::Atonal => "ATONAL",
             Self::Weird => "WEIRD",
         }
-    }
-
-    #[must_use]
-    pub const fn next(self) -> Self {
-        Self::ALL[(self as usize + 1) % NUM_CATEGORIES]
-    }
-
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        Self::ALL[(self as usize + NUM_CATEGORIES - 1) % NUM_CATEGORIES]
     }
 }
 
@@ -918,18 +981,48 @@ impl IgfxModel {
         out
     }
 
-    /// Decodes `x1` with the note shifts at whole octaves, as in every pitched sound the model has
-    /// learned. The network can miss by a semitone, which is little to it but not to the ear.
+    /// Decodes `x1` with the note shifts at whole octaves and a pitch envelope that ends at no shift,
+    /// as in every pitched sound the model has learned. The network can miss by a step, which is
+    /// little to it but not to the ear. Kicks get [`KICK_LIMITS`] for the same reason, basses stay
+    /// dry, pads fade slowly, and sounds for sequences stay [`STILL`].
     fn decode_in_tune(&self, x1: &[f32], category: IgfxCategory) -> Vec<f32> {
         use IgfxCategory::{Ambient, Bass, Keys, Lead, Pad, Sequence, Synth};
         let mut values = self.decode_latent(x1);
         let snapped = match category {
-            Synth | Bass | Pad | Lead | Keys => &NOTE_SHIFTS[..],
-            Sequence | Ambient => &NOTE_SHIFTS[..1],
+            Synth | Bass | Pad | Lead | Keys | Sequence => &NOTE_SHIFTS[..],
+            Ambient => &NOTE_SHIFTS[..1],
             _ => &[],
         };
         for &i in snapped {
             values[i] = (values[i] / 12.0).round() * 12.0;
+        }
+        if matches!(category, Synth | Bass | Pad | Lead | Keys | Sequence) {
+            values[*PITCH_SETTLES] = 50.0; // no shift
+        }
+        if category == IgfxCategory::Kick {
+            for &(i, limit) in KICK_LIMITS.iter() {
+                values[i] = values[i].min(limit);
+            }
+        }
+        if category == IgfxCategory::Pad {
+            let (times, levels) = &*PAD_RELEASES;
+            let (shortest, longest) = PAD_RELEASE;
+            for &i in times {
+                values[i] = values[i].clamp(shortest, longest);
+            }
+            for &i in levels {
+                values[i] = 0.0; // silence in the end
+            }
+        }
+        if category == IgfxCategory::Sequence {
+            for &(i, still) in STILL.iter() {
+                values[i] = still;
+            }
+        }
+        if category == IgfxCategory::Bass {
+            for &i in SENDS.iter() {
+                values[i] = 0.0;
+            }
         }
         values
     }
@@ -980,7 +1073,8 @@ impl IgfxModel {
 }
 
 /// Applies one stratified anti-repeat IGFX generation onto `patch` for `part`, respecting
-/// `amount` (`0.0..=1.0`) and `scope_id` (`0=ALL, 1=OPS, 2=FILTER, 3=FX`).
+/// `amount` (`0.0..=1.0`) and `scope_id` (`0=ALL, 1=OPS, 2=FILTER, 3=FX`). A whole new sound, at full
+/// amount in all scopes, turns the other parts off, or the old sound would play on under it.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_igfx_to_patch_stratified(
     model: &IgfxModel,
@@ -999,6 +1093,9 @@ pub fn apply_igfx_to_patch_stratified(
     let blended =
         model.generate_blended_stratified(category, amount, scope_id, &current, deck, rng);
     apply_igfx_params_scoped(patch, part, &blended, scope_id);
+    if scope_id == 0 && amount >= 0.999 {
+        patch.solo_part(part);
+    }
     true
 }
 
@@ -1019,6 +1116,9 @@ pub fn apply_igfx_to_patch(
     let current = extract_igfx_params(patch, part);
     let blended = model.generate_blended(category, amount, scope_id, &current, rng);
     apply_igfx_params_scoped(patch, part, &blended, scope_id);
+    if scope_id == 0 && amount >= 0.999 {
+        patch.solo_part(part);
+    }
     true
 }
 
@@ -1191,15 +1291,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn categories_cover_all_17_in_ui_groups() {
-        let mut seen = [false; NUM_CATEGORIES];
-        for (_, cats) in IgfxCategory::UI_GROUPS {
-            for &c in cats {
-                assert!(!seen[c.index()], "duplicate category {c:?}");
-                seen[c.index()] = true;
-            }
-        }
-        assert!(seen.iter().all(|&s| s), "missing category from UI_GROUPS");
+    fn the_list_has_every_type_once() {
+        let mut listed: Vec<_> = IgfxCategory::UI_GROUPS
+            .iter()
+            .flat_map(|(_, types)| types.iter().map(|t| t.index()))
+            .collect();
+        listed.sort_unstable();
+        assert_eq!(listed, IgfxCategory::ALL.map(IgfxCategory::index));
     }
 
     #[test]

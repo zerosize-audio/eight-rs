@@ -230,7 +230,12 @@ impl EditorUi {
         if !changed {
             return;
         }
+        self.audition_low(self.igfx.category == crate::igfx::IgfxCategory::Bass);
         self.persist_and_push_full();
+    }
+
+    fn audition_low(&self, low: bool) {
+        self.shared.audition_low.store(low, Ordering::Relaxed);
     }
 
     pub fn persist_patch(&self) {
@@ -250,6 +255,7 @@ impl EditorUi {
     /// Make `patch` the current one, and the one REVERT and the knobs' reset go back to.
     fn take_loaded(&mut self, patch: Fs1rState) {
         self.push_undo();
+        self.audition_low(false);
         if let Some(file) = &mut self.file {
             file.loaded = None;
         }
