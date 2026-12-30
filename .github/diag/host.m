@@ -79,6 +79,14 @@ static void click(double x, double y, double scale) {
     later(.2, ^{ [v mouseDown:ev(NSEventTypeLeftMouseDown)]; });
     later(.4, ^{ [v mouseUp:ev(NSEventTypeLeftMouseUp)]; });
 }
+static void probe(const char *when) {
+    @try {
+        NSOpenPanel *a = [NSOpenPanel openPanel];
+        NSSavePanel *b = [NSSavePanel savePanel];
+        NSOpenPanel *c = [[NSOpenPanel alloc] init];
+        LOG("PROBE %-22s openPanel %s  savePanel %s  alloc/init %s", when, a ? "ok" : "NULL", b ? "ok" : "NULL", c ? "ok" : "NULL");
+    } @catch (NSException *e) { LOG("PROBE %s threw %s: %s", when, e.name.UTF8String, e.reason.UTF8String); }
+}
 static NSSavePanel *panel(void) {
     for (NSWindow *w in NSApp.windows) if ([w isKindOfClass:NSSavePanel.class] && w.visible) return (id)w;
     return nil;
@@ -92,24 +100,38 @@ int main(int argc, char **argv) {
         orig_init = (void *)method_setImplementation(m, (IMP)my_init);
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+        BOOL pr = getenv("PROBE") != NULL;
+        if (!strcmp(argv[1], "-")) {
+            win = [[NSWindow alloc] initWithContentRect:NSMakeRect(40, 40, 400, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+            [win makeKeyAndOrderFront:nil];
+            probe("no plugin, at start");
+            later(2, ^{ probe("no plugin, running"); dispatch_async(dispatch_get_main_queue(), ^{ probe("no plugin, main queue"); exit(0); }); });
+            [NSApp run];
+        }
+        if (pr) probe("before loading");
         void *lib = dlopen(argv[1], RTLD_NOW);
         if (!lib) { LOG("dlopen: %s", dlerror()); return 2; }
+        if (pr) probe("after dlopen");
         const clap_plugin_entry_t *e = dlsym(lib, "clap_entry");
         e->init(argv[2]);
         const clap_plugin_factory_t *f = e->get_factory(CLAP_PLUGIN_FACTORY_ID);
         P = f->create_plugin(f, &H, f->get_plugin_descriptor(f, 0)->id);
         LOG("init %d activate %d", P->init(P), P->activate(P, 48000, 1, 512));
+        if (pr) probe("after init+activate");
         pthread_create(&audio_thread, NULL, audio, NULL);
         G = P->get_extension(P, CLAP_EXT_GUI);
         uint32_t w = 0, h = 0;
         LOG("gui create %d", G->create(P, CLAP_WINDOW_API_COCOA, false));
+        if (pr) probe("after gui create");
         G->get_size(P, &w, &h);
         LOG("size %u x %u", w, h);
         win = [[NSWindow alloc] initWithContentRect:NSMakeRect(40, 40, w, h) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
         win.releasedWhenClosed = NO;
         clap_window_t cw = {.api = CLAP_WINDOW_API_COCOA, .cocoa = (__bridge void *)win.contentView};
         LOG("parent %d", G->set_parent(P, &cw));
+        if (pr) probe("after set_parent");
         G->show(P);
+        if (pr) { later(1, ^{ probe("editor running"); }); later(2, ^{ dispatch_async(dispatch_get_main_queue(), ^{ probe("editor, main queue"); }); }); }
         [win makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
         NSString *file = @(argv[3]), *pre = @(argv[4]);

@@ -13,9 +13,14 @@ run() { # name clap file clicks...
   ./host "$bin" "$clap" "$file" "$PWD/$name" "$@" 2>&1; echo "$name EXIT $?"
 }
 get eight-rs v0.1.2 eight-rs-0.1.2-macos-universal.zip
-run eight-rs "$(find eight-rs -name '*.clap' | head -1)" "$PWD/eprom.bin" 1211,923 150,274
+echo "=================== no plugin"; ./host - 2>&1; echo "EXIT $?"
+E=$(find eight-rs -name '*.clap' | head -1)
+PROBE=1 run eight-probed "$E" "$PWD/eprom.bin"
+( log stream --level debug --predicate 'process == "host"' > host.log 2>&1 & echo $! > lp ); sleep 2
+run eight-rs "$E" "$PWD/eprom.bin" 1211,923 150,274
+kill "$(cat lp)"; echo "--- system log around the panel"; grep -iE "panel|error|fault|fail|xpc|open and save|sandbox" host.log | cut -c1-250 | tail -40
 sleep 15
-for r in ~/Library/Logs/DiagnosticReports/*.ips; do [ -e "$r" ] || continue
+for r in ~/Library/Logs/DiagnosticReports/host*.ips; do [ -e "$r" ] || continue
   echo "--- $r"; python3 - "$r" <<'P'
 import json, sys
 head, body = open(sys.argv[1]).read().split("\n", 1); d = json.loads(body)
