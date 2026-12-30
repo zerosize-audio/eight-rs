@@ -11,26 +11,15 @@ use eight_core::{Fs1rState, FsvrDevice};
 use eight_plugin::editor::EditorUi;
 use eight_plugin::engine::Shared;
 use eight_plugin::igfx::{
-    EXPECTED_SCHEMA_HASH, IgfxCategory, IgfxModel, IgfxRng, MODEL_BYTES, NUM_CATEGORIES,
-    apply_igfx_to_patch,
+    IgfxCategory, IgfxModel, IgfxRng, MODEL_BYTES, apply_igfx_to_patch, checks, load_model,
 };
 use eight_plugin::params::EightParams;
-use serde::Deserialize;
 
 #[test]
-fn embedded_model_loads_and_matches_schema() {
-    assert!(
-        MODEL_BYTES.len() <= 4 * 1024 * 1024,
-        "igfx-eight.igfx exceeds 4 MB cap: {} bytes",
-        MODEL_BYTES.len()
-    );
-    let model = IgfxModel::from_bytes(MODEL_BYTES).expect("CRC32 and format must be valid");
-    model
-        .verify_schema(EXPECTED_SCHEMA_HASH)
-        .expect("schema hash must match igfx/param_manifest.json");
+fn the_model_fits_the_plugin() {
+    let model = load_model();
+    checks::fits_the_plugin(&model, MODEL_BYTES, IGFX_PARAM_COUNT);
     assert_eq!(model.model_name, "igfx-eight");
-    assert_eq!(model.num_categories, NUM_CATEGORIES);
-    assert_eq!(model.params.len(), IGFX_PARAM_COUNT);
 }
 
 #[test]
@@ -63,7 +52,7 @@ fn amount_zero_preserves_patch_and_undo_restores_exact_state() {
 
 #[test]
 fn scope_isolation_respects_ops_filter_fx_boundaries() {
-    let model = IgfxModel::load_embedded();
+    let model = load_model();
     let mut rng = IgfxRng::new(0x1234_5678_9ABC_DEF0);
 
     for scope_id in 1..=3 {
@@ -94,7 +83,7 @@ fn scope_isolation_respects_ops_filter_fx_boundaries() {
 
 #[test]
 fn all_types_render_usable_audio_on_real_fsvr() {
-    let model = IgfxModel::load_embedded();
+    let model = load_model();
     let mut rng = IgfxRng::new(0xCAFE_BABE_0000_0042);
     let mut dev = FsvrDevice::new();
     dev.set_sample_rate(48_000.0);
@@ -237,7 +226,7 @@ fn loudest(levels: &[[f32; 2]], which: usize) -> f32 {
 }
 
 fn generated(patch: &mut Fs1rState, part: usize, amount: f32, scope: u8, rng: &mut IgfxRng) {
-    static MODEL: LazyLock<IgfxModel> = LazyLock::new(IgfxModel::load_embedded);
+    static MODEL: LazyLock<IgfxModel> = LazyLock::new(load_model);
     let kick = IgfxCategory::Kick;
     assert!(apply_igfx_to_patch(
         &MODEL, patch, part, kick, amount, scope, rng
@@ -321,7 +310,7 @@ fn body(patch: &Fs1rState, note: u8) -> (f32, f32) {
 }
 
 fn sounds(category: IgfxCategory, count: usize) -> Vec<Fs1rState> {
-    let model = IgfxModel::load_embedded();
+    let model = load_model();
     let mut rng = IgfxRng::new(0x0F51);
     (0..count)
         .map(|_| {
@@ -574,7 +563,7 @@ fn pitched_sounds_play_the_note_that_was_pressed() {
     let shifts = [index("part.note_shift"), index("voice.note_shift")];
     let settles = index("voice.peg.l3");
 
-    let model = IgfxModel::load_embedded();
+    let model = load_model();
     let mut rng = IgfxRng::new(0x0440_0440);
     for cat in [
         IgfxCategory::Synth,
@@ -598,59 +587,9 @@ fn pitched_sounds_play_the_note_that_was_pressed() {
     }
 }
 
-#[derive(Deserialize)]
-struct ParityFile {
-    schema_hash: String,
-    cases: Vec<ParityCase>,
-}
-
-#[derive(Deserialize)]
-struct ParityCase {
-    cat_id: usize,
-    z0: Vec<f32>,
-    x1: Vec<f32>,
-    decoded: Vec<f32>,
-}
-
 #[test]
-fn python_vs_rust_numerical_parity() {
-    let model = IgfxModel::load_embedded();
-    let mut scratch = model.make_scratch();
-
-    // Check numerical parity against `.igfx-factory/parity_vectors.json` when present on disk
-    let parity_path =
+fn the_network_says_the_same_as_in_training() {
+    let vectors =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.igfx-factory/parity_vectors.json");
-    if let Ok(raw) = std::fs::read_to_string(&parity_path) {
-        let pf: ParityFile = serde_json::from_str(&raw).expect("valid parity_vectors.json");
-        assert_eq!(
-            pf.schema_hash,
-            format!("0x{:016X}", model.schema_hash),
-            "parity vector schema_hash mismatch"
-        );
-        let mut max_x1_err = 0.0_f32;
-        for case in &pf.cases {
-            let Some(cat) = IgfxCategory::from_index(case.cat_id) else {
-                continue; // the one the plugin leaves out
-            };
-            let x1 = model.sample_latent_from_noise(&case.z0, cat, &mut scratch);
-            for (&a, &b) in x1.iter().zip(case.x1.iter()) {
-                max_x1_err = max_x1_err.max((a - b).abs());
-            }
-
-            // The same latents for both: a value halfway between two steps may round either way
-            // after a difference in the last bit, and `max_x1_err` covers the network.
-            let dec = model.decode_latent(&case.x1);
-            for (i, (&a, &b)) in dec.iter().zip(case.decoded.iter()).enumerate() {
-                assert!(
-                    (a - b).abs() <= 1e-3,
-                    "decoded param {i} mismatch in cat {}: rust={a} py={b}",
-                    case.cat_id
-                );
-            }
-        }
-        assert!(
-            max_x1_err <= 1e-3,
-            "ODE x1 parity error too high: {max_x1_err}"
-        );
-    }
+    checks::agrees_with_the_training(&load_model(), &vectors);
 }

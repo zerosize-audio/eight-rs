@@ -832,10 +832,10 @@ dependencies = [
  "nih_plug_egui",
  "objc2 0.6.5",
  "png 0.17.16",
- "rayon",
  "rfd",
  "serde",
  "serde_json",
+ "zerosize-randomize",
  "zerosize-ui",
  "zip",
 ]
@@ -3703,6 +3703,18 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure",
+]
+
+[[package]]
+name = "zerosize-randomize"
+version = "0.1.0"
+source = "git+https://github.com/zerosize-audio/randomize.git?branch=main#99cc6b908b4021ff6ea2c316e636e112acdabdf5"
+dependencies = [
+ "egui",
+ "rayon",
+ "serde",
+ "serde_json",
+ "zerosize-ui",
 ]
 
 [[package]]

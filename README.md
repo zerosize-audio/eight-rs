@@ -138,4 +138,5 @@ eight-rs is under the [GNU General Public License v3.0](LICENSE), because FSVR i
 - **Synthesis core:** [FSVR](https://github.com/musicastudio/FSVR) by Musica Studio, James Hansen, Wouter van Nifterick, Zhiyuan Wan (`rgwan`), Mario Kruselj and contributors. None of this would exist without their work.
 - **Plugin framework:** [nih-plug](https://github.com/robbert-vdh/nih-plug) and [egui-baseview](https://github.com/BillyDM/egui-baseview), with changes shared with [Bluebox](https://github.com/zerosize-audio/bluebox) and [K5000RS](https://github.com/zerosize-audio/k5000rs).
 - **Editor controls:** [zerosize-ui](https://github.com/zerosize-audio/ui).
+- **RANDOM:** [randomize](https://github.com/zerosize-audio/randomize), shared with our other synths.
 - **Audio Unit:** [clap-wrapper](https://github.com/free-audio/clap-wrapper) and Apple's AudioUnitSDK.

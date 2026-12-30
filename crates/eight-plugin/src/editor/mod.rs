@@ -4,7 +4,6 @@
 //! Unified `zerosize-ui` editor for **eight-rs** (Yamaha FS1R on FSVR core).
 
 pub mod analyzer;
-pub mod igfx_ui;
 pub mod page_all;
 pub mod page_filter;
 pub mod page_formant;
@@ -35,6 +34,7 @@ use zerosize_ui::{
 
 use crate::bg3d::Bg3d;
 use crate::engine::{EngineCmd, Shared, Telemetry};
+use crate::igfx::ui::IgfxUiState;
 use crate::os_files::{self, Picked, UserSettings};
 use crate::params::EightParams;
 use crate::scale;
@@ -117,7 +117,7 @@ pub struct EditorUi {
     pub active_ctrl: usize,
     pub all_params: page_all::AllParams,
     pub edit_all_ops: bool,
-    pub igfx: igfx_ui::IgfxUiState,
+    pub igfx: IgfxUiState,
     pub prog_source: usize,
     pub prog_search: String,
     pub rename_buf: String,
@@ -170,10 +170,7 @@ impl EditorUi {
             active_ctrl: 0,
             all_params: page_all::AllParams::default(),
             edit_all_ops: false,
-            igfx: igfx_ui::IgfxUiState::from_bytes(
-                crate::igfx::MODEL_BYTES,
-                Some(crate::igfx::EXPECTED_SCHEMA_HASH),
-            ),
+            igfx: IgfxUiState::new(crate::igfx::load_model()),
             prog_source: 0,
             prog_search: String::new(),
             rename_buf,

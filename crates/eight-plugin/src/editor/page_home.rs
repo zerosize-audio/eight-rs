@@ -13,7 +13,8 @@ use zerosize_ui::{
     KnobSize, Label, Node, NodeLayout, NodeState, Step, patch_stepper, rule, signal_chain,
 };
 
-use super::{EditorUi, Page, at, daw_knob, igfx_ui};
+use super::{EditorUi, Page, at, daw_knob};
+use crate::igfx::ui::draw_igfx_controls;
 
 pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&ParamSetter<'_>>) {
     let x0 = content.left();
@@ -90,12 +91,8 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
             }));
             ui.add(Label::sub(&sub_line).style(zerosize_ui::Type::SUBLABEL));
 
-            let actions = igfx_ui::draw_igfx_controls(
-                ui,
-                &mut ed.igfx,
-                &IGFX_SCOPES,
-                !ed.undo_stack.is_empty(),
-            );
+            let actions =
+                draw_igfx_controls(ui, &mut ed.igfx, &IGFX_SCOPES, !ed.undo_stack.is_empty());
             if actions.generate {
                 ed.apply_igfx();
             }

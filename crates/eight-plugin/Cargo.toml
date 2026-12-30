@@ -20,6 +20,7 @@ crate-type = ["cdylib", "lib"]
 eight-core = { path = "../eight-core" }
 nih_plug = { workspace = true, features = ["assert_process_allocs"] }
 nih_plug_egui = { workspace = true }
+zerosize-randomize = { workspace = true, features = ["ui"] }
 zerosize-ui = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -33,5 +34,5 @@ dispatch2 = "0.3"
 objc2 = "0.6"
 
 [dev-dependencies]
+zerosize-randomize = { workspace = true, features = ["dev"] }
 png = "0.17"
-rayon = "1.10"
