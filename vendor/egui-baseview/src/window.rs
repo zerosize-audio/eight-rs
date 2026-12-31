@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use baseview::{
@@ -76,7 +77,7 @@ impl OpenSettings {
 pub struct EguiWindow<State, U>
 where
     State: 'static + Send,
-    U: FnMut(&egui::Context, &mut Queue, &mut State),
+    U: FnMut(&mut egui::Ui, &mut Queue, &mut State),
     U: 'static + Send,
 {
     user_state: Option<State>,
@@ -86,14 +87,10 @@ where
     viewport_id: egui::ViewportId,
     start_time: Instant,
     egui_input: egui::RawInput,
-    /// The pointer in native points (before any zoom), or `None` outside the window. Kept
-    /// unzoomed: egui holds the position it was given, which goes stale when the zoom changes,
-    /// so it is given again at the new zoom (see `on_frame`).
+    /// The pointer in logical points, before any zoom: each event divides it by the zoom then.
     pointer_pos_logical: Option<Pos2>,
-    /// The zoom the pointer position last given to egui was expressed in.
-    pointer_zoom: f32,
-    /// Held buttons, so a drag keeps its pointer outside the window.
-    pointer_hold: PointerHold,
+    /// The held modifier keys. egui only learns of them from `ModifiersChanged` events.
+    modifiers: egui::Modifiers,
     current_cursor_icon: baseview::MouseCursor,
 
     renderer: Renderer,
@@ -115,7 +112,7 @@ where
 impl<State, U> EguiWindow<State, U>
 where
     State: 'static + Send,
-    U: FnMut(&egui::Context, &mut Queue, &mut State),
+    U: FnMut(&mut egui::Ui, &mut Queue, &mut State),
     U: 'static + Send,
 {
     fn new<B>(
@@ -198,8 +195,7 @@ where
             start_time,
             egui_input,
             pointer_pos_logical: None,
-            pointer_zoom: 1.0,
-            pointer_hold: PointerHold::default(),
+            modifiers: egui::Modifiers::default(),
             current_cursor_icon: baseview::MouseCursor::Default,
 
             renderer,
@@ -293,16 +289,14 @@ where
         self.egui_ctx.zoom_factor()
     }
 
-    /// The pointer in egui points at the current zoom, or `None` outside the window.
-    fn pointer_in_points(&mut self) -> Option<Pos2> {
-        let native = self.pointer_pos_logical?;
-        self.pointer_zoom = self.zoom();
-        Some(native / self.pointer_zoom)
+    /// The pointer in egui points at the current zoom, or `None` before it has been seen.
+    fn pointer_in_points(&self) -> Option<Pos2> {
+        self.pointer_pos_logical.map(|pos| pos / self.zoom())
     }
 
     /// Update the pressed key modifiers when a mouse event has sent a new set of modifiers.
     fn update_modifiers(&mut self, modifiers: &Modifiers) {
-        let m = &mut self.egui_input.modifiers;
+        let mut m = self.modifiers;
         m.alt = modifiers.contains(Modifiers::ALT);
         m.shift = modifiers.contains(Modifiers::SHIFT);
         m.ctrl = modifiers.contains(Modifiers::CONTROL);
@@ -314,13 +308,24 @@ where
             m.mac_cmd = false;
             m.command = m.ctrl;
         }
+        self.set_modifiers(m);
+    }
+
+    /// egui keeps the modifier state itself, and learns of a change from an event.
+    fn set_modifiers(&mut self, modifiers: egui::Modifiers) {
+        if self.modifiers != modifiers {
+            self.modifiers = modifiers;
+            self.egui_input
+                .events
+                .push(egui::Event::ModifiersChanged(modifiers));
+        }
     }
 }
 
 impl<State, U> WindowHandler for EguiWindow<State, U>
 where
     State: 'static + Send,
-    U: FnMut(&egui::Context, &mut Queue, &mut State),
+    U: FnMut(&mut egui::Ui, &mut Queue, &mut State),
     U: 'static + Send,
 {
     fn on_frame(&mut self, window: &mut Window) {
@@ -329,21 +334,11 @@ where
         };
 
         self.egui_input.time = Some(self.start_time.elapsed().as_secs_f64());
-        // A pointer held still while the zoom changed (the resize grip) is given again in this
-        // pass's points. egui would read the old position at the new zoom, and the window would
-        // grow on every frame.
-        let zoom = self.egui_ctx.zoom_factor();
-        if let Some(pos) = restated_pointer(self.pointer_pos_logical, self.pointer_zoom, zoom) {
-            self.pointer_zoom = zoom;
-            self.egui_input.events.push(egui::Event::PointerMoved(pos));
-        }
         // In zoomed points: egui lays out at native pixels per point times its zoom factor.
         self.egui_input.screen_rect = Some(calculate_screen_rect(
             self.physical_size,
-            self.points_per_pixel / zoom,
+            self.points_per_pixel / self.egui_ctx.zoom_factor(),
         ));
-
-        self.egui_ctx.begin_pass(self.egui_input.take());
 
         //let mut repaint_requested = false;
         let mut queue = Queue::new(
@@ -352,19 +347,19 @@ where
             &mut self.physical_size,
         );
 
-        (self.user_update)(&self.egui_ctx, &mut queue, state);
+        // egui repeats the pass within the frame if the update asks it to (`request_discard`).
+        let user_update = &mut self.user_update;
+        let mut full_output = self.egui_ctx.run_ui(self.egui_input.take(), |ui| {
+            user_update(ui, &mut queue, state);
+        });
 
         if self.close_requested {
             window.close();
         }
 
-        // Prevent data from being allocated every frame by storing this
-        // in a member field.
-        let mut full_output = self.egui_ctx.end_pass();
-
         // A text field that just took focus needs the keyboard. Hosts such as REAPER keep the
         // first responder on macOS, so take it back for this view.
-        let text_active = self.egui_ctx.wants_keyboard_input();
+        let text_active = self.egui_ctx.egui_wants_keyboard_input();
         if text_active && !self.text_active {
             window.focus();
         }
@@ -372,21 +367,29 @@ where
 
         let Some(viewport_output) = full_output.viewport_output.get(&self.viewport_id) else {
             // The main window was closed by egui.
+            full_output.textures_delta.clear();
             window.close();
             return;
         };
 
+        let mut inner_size = None;
         for command in viewport_output.commands.iter() {
             match command {
                 ViewportCommand::Close => {
                     window.close();
                 }
-                ViewportCommand::InnerSize(size) => window.resize(baseview::Size {
-                    width: size.x.max(1.0) as f64,
-                    height: size.y.max(1.0) as f64,
-                }),
+                ViewportCommand::InnerSize(size) => inner_size = Some(*size),
                 _ => {}
             }
+        }
+        // As egui counts them, the size is in zoomed points, and the window takes logical ones.
+        // Only the last request of the frame counts: an earlier pass may have asked at the old zoom.
+        if let Some(size) = inner_size {
+            let size = size * self.egui_ctx.zoom_factor();
+            window.resize(baseview::Size {
+                width: size.x.round().max(1.0) as f64,
+                height: size.y.round().max(1.0) as f64,
+            });
         }
 
         let now = Instant::now();
@@ -426,6 +429,8 @@ where
                 egui::OutputCommand::CopyImage(_) => {
                     log::warn!("Copying images is not supported in egui_baseview.");
                 }
+                // Only for platforms with a primary selection to fill.
+                egui::OutputCommand::TextSelectionSettled(_) => {}
                 egui::OutputCommand::OpenUrl(open_url) => {
                     if let Err(err) = open::that_detached(&open_url.url) {
                         log::error!("Open error: {}", err);
@@ -477,7 +482,6 @@ where
                 }
                 baseview::MouseEvent::ButtonPressed { button, modifiers } => {
                     self.update_modifiers(modifiers);
-                    self.pointer_hold.pressed();
 
                     // A click in the editor takes the keyboard back from the host on macOS, so
                     // a double-click that opens a text field can be typed into at once.
@@ -490,7 +494,7 @@ where
                                 pos,
                                 button,
                                 pressed: true,
-                                modifiers: self.egui_input.modifiers,
+                                modifiers: self.modifiers,
                             });
                         }
                     }
@@ -504,13 +508,9 @@ where
                                 pos,
                                 button,
                                 pressed: false,
-                                modifiers: self.egui_input.modifiers,
+                                modifiers: self.modifiers,
                             });
                         }
-                    }
-                    if self.pointer_hold.released() {
-                        self.pointer_pos_logical = None;
-                        self.egui_input.events.push(egui::Event::PointerGone);
                     }
                 }
                 baseview::MouseEvent::WheelScrolled {
@@ -542,7 +542,9 @@ where
                     self.egui_input.events.push(egui::Event::MouseWheel {
                         unit,
                         delta,
-                        modifiers: self.egui_input.modifiers,
+                        modifiers: self.modifiers,
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
                     });
                 }
                 // Files dragged over the window and dropped on it, as egui's own backends tell them.
@@ -562,23 +564,19 @@ where
                 baseview::MouseEvent::DragLeft => self.egui_input.hovered_files.clear(),
                 baseview::MouseEvent::DragDropped { data, .. } => {
                     self.egui_input.hovered_files.clear();
-                    self.egui_input
-                        .dropped_files
-                        .extend(drop_paths(data).map(|path| egui::DroppedFile {
-                            path: Some(path),
-                            ..Default::default()
-                        }));
+                    self.egui_input.dropped_files.extend(drop_paths(data).map(
+                        |path| -> egui::DroppedFileHandle { Arc::new(DroppedPath(path)) },
+                    ));
                     if self.egui_input.dropped_files.is_empty() {
                         return EventStatus::Ignored;
                     }
                     return EventStatus::AcceptDrop(baseview::DropEffect::Copy);
                 }
-                baseview::MouseEvent::CursorEntered => self.pointer_hold.entered(),
+                baseview::MouseEvent::CursorEntered => (),
+                // The position is kept: a button may be released outside. The kit holds this
+                // event back while one is held.
                 baseview::MouseEvent::CursorLeft => {
-                    if self.pointer_hold.cursor_left() {
-                        self.pointer_pos_logical = None;
-                        self.egui_input.events.push(egui::Event::PointerGone);
-                    }
+                    self.egui_input.events.push(egui::Event::PointerGone);
                 }
             },
             baseview::Event::Keyboard(event) => {
@@ -589,7 +587,7 @@ where
                 // The event's own modifier state, then the modifier key itself: some hosts
                 // report a modifier's press before its flag is set.
                 self.update_modifiers(&event.modifiers);
-                let m = &mut self.egui_input.modifiers;
+                let mut m = self.modifiers;
                 match event.code {
                     Code::ShiftLeft | Code::ShiftRight => m.shift = pressed,
                     Code::ControlLeft | Code::ControlRight => {
@@ -607,6 +605,7 @@ where
                     }
                     _ => (),
                 }
+                self.set_modifiers(m);
 
                 // With no text field to type into, the key belongs to the host.
                 if !self.text_active {
@@ -619,7 +618,7 @@ where
                         physical_key: None,
                         pressed,
                         repeat: event.repeat,
-                        modifiers: self.egui_input.modifiers,
+                        modifiers: self.modifiers,
                     });
                 }
 
@@ -628,11 +627,11 @@ where
                     // so we detect these things manually:
                     //
                     // TODO: See if this is an issue in baseview as well.
-                    if is_cut_command(self.egui_input.modifiers, event.code) {
+                    if is_cut_command(self.modifiers, event.code) {
                         self.egui_input.events.push(egui::Event::Cut);
-                    } else if is_copy_command(self.egui_input.modifiers, event.code) {
+                    } else if is_copy_command(self.modifiers, event.code) {
                         self.egui_input.events.push(egui::Event::Copy);
-                    } else if is_paste_command(self.egui_input.modifiers, event.code) {
+                    } else if is_paste_command(self.modifiers, event.code) {
                         if let Some(clipboard_ctx) = &mut self.clipboard_ctx {
                             match clipboard_ctx.get_contents() {
                                 Ok(contents) => {
@@ -646,8 +645,8 @@ where
                     } else if let keyboard_types::Key::Character(written) = &event.key {
                         let printable = !written.chars().any(char::is_control);
                         if printable
-                            && !self.egui_input.modifiers.ctrl
-                            && !self.egui_input.modifiers.command
+                            && !self.modifiers.ctrl
+                            && !self.modifiers.command
                         {
                             self.egui_input
                                 .events
@@ -695,6 +694,9 @@ where
                         .focused = Some(true);
                 }
                 baseview::WindowEvent::Unfocused => {
+                    // egui forgets the held modifiers here. Forget them too, so that one still
+                    // held on return is reported as a change.
+                    self.modifiers = egui::Modifiers::default();
                     self.egui_input
                         .events
                         .push(egui::Event::WindowFocused(false));
@@ -710,50 +712,6 @@ where
 
         EventStatus::Captured
     }
-}
-
-/// Keeps the pointer while a drag leaves the window (from VXT/k5000rs). macOS reports the cursor
-/// leaving even while a button is held, and egui takes `PointerGone` as the end of the pointer, so
-/// a resize grip pulled outward stopped at once and a button released outside stayed down in egui.
-/// While buttons are held the pointer is kept; it goes when the last one is released outside.
-#[derive(Debug, Default)]
-pub struct PointerHold {
-    buttons: u8,
-    left: bool,
-}
-
-impl PointerHold {
-    pub fn pressed(&mut self) {
-        self.buttons = self.buttons.saturating_add(1);
-    }
-
-    /// A button was released; `true` when the pointer is gone now (the last one came up outside).
-    pub fn released(&mut self) -> bool {
-        self.buttons = self.buttons.saturating_sub(1);
-        let gone = self.buttons == 0 && self.left;
-        if self.buttons == 0 {
-            self.left = false;
-        }
-        gone
-    }
-
-    /// The cursor left the window; `true` when the pointer is gone now (no button held).
-    pub fn cursor_left(&mut self) -> bool {
-        self.left = self.buttons > 0;
-        !self.left
-    }
-
-    pub fn entered(&mut self) {
-        self.left = false;
-    }
-}
-
-/// The `native` pointer position in points at `zoom`, when egui has to be given it again: it was
-/// last given at another zoom, `reported_zoom`.
-pub fn restated_pointer(native: Option<Pos2>, reported_zoom: f32, zoom: f32) -> Option<Pos2> {
-    native
-        .filter(|_| (reported_zoom - zoom).abs() > 1e-6)
-        .map(|pos| pos / zoom)
 }
 
 /// Whether a pass is painted: when a repaint is `due`, when egui asks for one at once, and
@@ -808,6 +766,20 @@ fn calculate_screen_rect(physical_size: PhySize, points_per_pixel: f32) -> Rect 
         physical_size.height as f32 * points_per_pixel,
     );
     Rect::from_min_size(Pos2::new(0f32, 0f32), vec2(logical_size.0, logical_size.1))
+}
+
+/// A file dropped on the window: the window system hands over its path alone.
+#[derive(Debug)]
+struct DroppedPath(std::path::PathBuf);
+
+impl egui::DroppedFile for DroppedPath {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
 }
 
 fn drop_paths(data: &baseview::DropData) -> impl Iterator<Item = std::path::PathBuf> + '_ {

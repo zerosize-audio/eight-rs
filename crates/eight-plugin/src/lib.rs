@@ -13,8 +13,6 @@ pub mod bg3d;
 pub mod editor;
 pub mod engine;
 pub mod igfx;
-#[cfg(target_os = "macos")]
-mod mac_dialog;
 pub mod os_files;
 pub mod params;
 pub mod scale;
@@ -194,9 +192,9 @@ impl Plugin for EightPlugin {
                 zerosize_ui::install(ctx, fs1r_skin());
                 state.bg3d.reset_gl_context();
             },
-            move |ctx, setter, state| {
-                scale::apply_zoom(ctx, &state.params.editor_state);
-                state.show(ctx, Some(setter));
+            move |ui, setter, state| {
+                scale::apply_zoom(ui.ctx(), &state.params.editor_state);
+                state.show(ui, Some(setter));
             },
         )
     }

@@ -102,7 +102,7 @@ Drag the bottom-right corner to resize the window, from 50% to 160%. Double-clic
 
 ## Building
 
-You need Rust 1.89 or newer, CMake 3.24 or newer, a C++20 compiler and libclang. Apple's command line tools have libclang; on Windows install [LLVM](https://releases.llvm.org). Clone with `--recursive` so the `vendor/FSVR` and `synp` submodules come along:
+You need Rust 1.95 or newer, CMake 3.24 or newer, a C++20 compiler and libclang. Apple's command line tools have libclang; on Windows install [LLVM](https://releases.llvm.org). Clone with `--recursive` so the `vendor/FSVR` and `synp` submodules come along:
 
 ```sh
 git clone --recursive https://github.com/zerosize-audio/eight-rs.git

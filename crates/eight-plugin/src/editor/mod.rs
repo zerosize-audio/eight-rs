@@ -127,6 +127,9 @@ pub struct EditorUi {
     pub rename_buf: String,
     pub selected_prog: usize,
     pub settings: UserSettings,
+    /// A window scale the user settled on and the host has been asked for, kept for new instances
+    /// once the window has it (see [`scale::applied`]).
+    pub settled_scale: Option<f32>,
     pub status_msg: Option<String>,
     pub telemetry: Telemetry,
     pub rt_display: f32,
@@ -180,6 +183,7 @@ impl EditorUi {
             rename_buf,
             selected_prog: 0,
             settings,
+            settled_scale: None,
             status_msg: None,
             telemetry,
             rt_display: 18.0,
@@ -535,7 +539,7 @@ impl EditorUi {
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in eprom_paths {
-            match path.and_then(|path| os_files::resolve_eprom_path(&path)) {
+            match os_files::resolve_eprom_path(&path) {
                 Ok(resolved) => self.load_eprom(resolved),
                 Err(e) => {
                     self.status_msg = Some(e);
@@ -550,13 +554,6 @@ impl EditorUi {
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in syx_in_paths {
-            let path = match path {
-                Ok(path) => path,
-                Err(e) => {
-                    self.status_msg = Some(e);
-                    continue;
-                }
-            };
             match std::fs::read(&path) {
                 Ok(bytes) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -575,13 +572,6 @@ impl EditorUi {
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in syx_out_paths {
-            let path = match path {
-                Ok(path) => path,
-                Err(e) => {
-                    self.status_msg = Some(e);
-                    continue;
-                }
-            };
             let bytes = self.patch.to_sysex_stream();
             match std::fs::write(&path, &bytes) {
                 Ok(()) => {
@@ -597,7 +587,7 @@ impl EditorUi {
     /// Import the files dropped on the window, each by its extension.
     fn take_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        for path in dropped.into_iter().filter_map(|file| file.path) {
+        for path in dropped.iter().map(|file| file.path().to_path_buf()) {
             let tx = match path.extension().and_then(|ext| ext.to_str()) {
                 Some(ext) if ext.eq_ignore_ascii_case("syx") => &self.syx_in_tx,
                 Some(ext)
@@ -612,14 +602,22 @@ impl EditorUi {
                     continue;
                 }
             };
-            let _ = tx.send(Ok(path));
+            let _ = tx.send(path);
         }
     }
 
     /// Render one full `1280 × 960` logical frame inside `CentralPanel`.
-    pub fn show(&mut self, ctx: &egui::Context, setter: Option<&ParamSetter<'_>>) {
+    pub fn show(&mut self, root: &mut Ui, setter: Option<&ParamSetter<'_>>) {
+        let ctx = &root.ctx().clone();
         self.take_dropped_files(ctx);
         self.poll_background();
+        // The host has answered a request by now: `nih_plug_egui` asks it first in each pass.
+        if let Some(scale) = self.settled_scale.take()
+            && scale::applied(scale, self.params.editor_state.size())
+        {
+            self.settings.ui_scale = scale;
+            os_files::save_settings(&self.settings);
+        }
 
         if self.page == Page::Analyzer as usize {
             self.analyzer.update_from_ring(&self.shared.analyzer);
@@ -635,7 +633,7 @@ impl EditorUi {
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(crate::params::fs1r_skin().ground))
-            .show(ctx, |outer_ui| {
+            .show(root, |outer_ui| {
                 // Pin everything to the fixed 1280 × 960 design grid from (0, 0), matching
                 // `zerosize-audio/bluebox`, so host window transitions never skew layout.
                 let design =
@@ -729,8 +727,7 @@ impl EditorUi {
 
                 // ---- Bottom-Right Aspect-Locked Resize Grip ----
                 if let Some(settled) = scale::grip(ui, &self.params.editor_state) {
-                    self.settings.ui_scale = settled;
-                    os_files::save_settings(&self.settings);
+                    self.settled_scale = Some(settled);
                 }
             });
     }
@@ -769,7 +766,7 @@ pub fn byte_knob(
     val: &mut u8,
     stored: u8,
     spec: &KnobSpec<'_>,
-    salt: impl std::hash::Hash,
+    salt: impl egui::AsIdSalt,
 ) -> bool {
     let mut v = i32::from(*val).clamp(spec.min, spec.max);
     let st = i32::from(stored).clamp(spec.min, spec.max);
@@ -800,7 +797,7 @@ pub fn byte_knob(
 /// right-click goes back to `stored`. `id_salt` has to be unique in the editor.
 pub fn dropdown(
     ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl egui::AsIdSalt,
     caption: &str,
     val: &mut usize,
     stored: usize,
@@ -810,7 +807,7 @@ pub fn dropdown(
     let last = names.len().saturating_sub(1);
     let (now, stored) = ((*val).min(last), stored.min(last));
     let name = names.get(now).copied().unwrap_or_default();
-    let id = egui::Id::new("dropdown").with(id_salt);
+    let id = egui::Id::unique("dropdown").with(id_salt);
 
     let (rect, _) = ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
     let field = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + 18.0), rect.max);
@@ -833,10 +830,7 @@ pub fn dropdown(
         open = !open;
     } else if resp.hovered() && !open {
         // One notch is one name, and nothing around the box scrolls with it.
-        let wheel = ui.input_mut(|i| {
-            i.smooth_scroll_delta.y = 0.0;
-            i.raw_scroll_delta.y
-        });
+        let wheel = wheel_delta(ui);
         if wheel > 0.5 {
             next = (now + 1).min(last);
         } else if wheel < -0.5 {
@@ -872,6 +866,37 @@ pub fn dropdown(
         *val = next;
     }
     changed
+}
+
+/// How far the wheel turned this frame, in points (up is positive), kept from any parent that
+/// would scroll by it. As the kit's own controls read it: egui only offers the wheel smoothed over
+/// several frames, which would count one notch many times, so this reads the events themselves.
+fn wheel_delta(ui: &Ui) -> f32 {
+    let options = ui.ctx().options(|o| o.input_options);
+    ui.input_mut(|i| {
+        i.smooth_scroll_delta.y = 0.0;
+        let page = i.viewport_rect().height();
+        i.events
+            .iter()
+            .filter_map(|event| match event {
+                // Shift turns the wheel sideways, as it does in egui.
+                egui::Event::MouseWheel {
+                    unit,
+                    delta,
+                    phase: egui::TouchPhase::Move,
+                    modifiers,
+                    ..
+                } if !modifiers.matches_any(options.horizontal_scroll_modifier) => {
+                    Some(match unit {
+                        egui::MouseWheelUnit::Point => delta.y,
+                        egui::MouseWheelUnit::Line => delta.y * options.line_scroll_speed,
+                        egui::MouseWheelUnit::Page => delta.y * page,
+                    })
+                }
+                _ => None,
+            })
+            .sum()
+    })
 }
 
 /// The caption and the box of a [`dropdown`], drawn like the box beside **TYPE** on the HOME page.
@@ -960,8 +985,8 @@ pub mod snapshot {
             }
         }
 
-        pub fn show(&mut self, ctx: &egui::Context) {
-            self.editor.show(ctx, None);
+        pub fn show(&mut self, ui: &mut egui::Ui) {
+            self.editor.show(ui, None);
         }
     }
 }
