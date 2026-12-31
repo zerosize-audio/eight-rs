@@ -488,7 +488,7 @@ fn draw_algorithm_diagram(ed: &mut EditorUi, ui: &mut Ui, rect: Rect, alg_idx: u
             },
         );
 
-        let resp = ui.interact(node_r, ui.id().with(("alg-op", o)), Sense::click());
+        let resp = ui.interact(node_r, ui.scope_id().with(("alg-op", o)), Sense::click());
         if resp.clicked() {
             ed.active_op = o;
         }

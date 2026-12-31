@@ -117,7 +117,9 @@ fn cell(ed: &mut EditorUi, ui: &mut Ui, rect: Rect, param: &Param, view: &View) 
     let last = view.count() - 1;
     let now = view.index(ed.patch.param(param, target));
     let stored = view.index(ed.reference.param(param, target));
-    let id = ui.id().with(("param", param.id, target.part, target.op));
+    let id = ui
+        .scope_id()
+        .with(("param", param.id, target.part, target.op));
     let resp = ui.interact(rect, id, Sense::click_and_drag());
     let mut next = now;
 

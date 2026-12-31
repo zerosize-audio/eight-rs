@@ -13,7 +13,10 @@ use eight_core::sysex::{
 };
 use eight_plugin::editor::Page;
 use eight_plugin::engine::Shared;
-use nih_plug_egui::egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, pos2, vec2};
+use nih_plug_egui::egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2,
+    vec2,
+};
 
 type Value = fn(&eight_core::Fs1rState) -> u8;
 
@@ -107,6 +110,8 @@ fn the_wheel_typing_and_a_right_click_change_it_too() {
         unit: MouseWheelUnit::Line,
         delta: vec2(0.0, notch),
         modifiers: Modifiers::NONE,
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Unknown,
     }]);
     assert_eq!(wave(&window), stored.wrapping_add_signed(notch as isize));
 
