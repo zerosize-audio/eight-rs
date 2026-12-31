@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use eight_core::dac::Dac;
 use eight_core::{Fs1rState, FsvrDevice};
-use zerosize_xmod::Studio;
+use zerosize_xmod::{Studio, Wait};
 
 use crate::os_files::UserSettings;
 use crate::workbench;
@@ -381,10 +381,17 @@ impl Engine {
     }
 
     /// Take the synth's place among the others. Allocates: not for the audio thread.
-    pub fn join(&mut self, seat: &Seat, studio: impl FnOnce() -> Studio, host_buffer: usize) {
+    ///
+    /// Returns how long the plugin has to delay its input, so that its routes arrive on time.
+    pub fn join(
+        &mut self,
+        seat: &Seat,
+        studio: impl FnOnce() -> Studio,
+        host_buffer: usize,
+    ) -> Wait {
         let rate = self.sample_rate;
         self.xmod
-            .join(&mut self.dev, seat, studio, rate, host_buffer);
+            .join(&mut self.dev, seat, studio, rate, host_buffer)
     }
 
     pub fn send_midi_direct(&mut self, bytes: &[u8]) {

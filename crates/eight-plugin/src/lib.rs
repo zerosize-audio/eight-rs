@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use nih_plug::prelude::*;
 use nih_plug_egui::create_egui_editor;
-use zerosize_xmod::Studio;
+use zerosize_xmod::{LateValue, Later, Studio, Wait};
 
 use crate::editor::EditorUi;
 use crate::engine::{Engine, Shared};
@@ -35,6 +35,16 @@ use crate::xmod::Moment;
 
 /// Where a patch load leaves the eight host knobs inside the engine.
 const KNOBS_AT_REST: [i32; 8] = [64; 8];
+
+/// What the host sends the synth.
+#[derive(Clone, Copy)]
+enum Input {
+    Midi([u8; 3], usize),
+    FxBypass(bool),
+}
+
+/// Room for what comes in during the longest wait.
+const INPUTS: usize = 8192;
 
 pub struct EightPlugin {
     params: Arc<EightParams>,
@@ -48,6 +58,12 @@ pub struct EightPlugin {
     scratch_r: Vec<f32>,
     /// Where the synth meets the others.
     studio: fn() -> Studio,
+    /// While a route moves the synth, it plays this much later, so that the route arrives on time.
+    wait: Wait,
+    /// Host samples played so far.
+    played: u64,
+    inputs: Later<Input>,
+    macros: LateValue<[f32; 4]>,
 }
 
 impl Default for EightPlugin {
@@ -73,8 +89,71 @@ impl Default for EightPlugin {
             scratch_l: vec![0.0; 2048],
             scratch_r: vec![0.0; 2048],
             studio: zerosize_xmod_link::studio,
+            wait: Wait::default(),
+            played: 0,
+            inputs: Later::new(INPUTS),
+            macros: LateValue::new(),
         }
     }
+}
+
+impl EightPlugin {
+    fn send(&mut self, input: Input) {
+        match input {
+            Input::Midi(bytes, len) => self.engine.send_midi_direct(&bytes[..len]),
+            Input::FxBypass(on) => self.engine.set_fx_bypass_direct(on),
+        }
+    }
+
+    /// Sends the synth something at the host's sample `at`. A full queue loses nothing: it is only early.
+    fn send_at(&mut self, at: u64, input: Input) {
+        if let Err(input) = self.inputs.push(at, input) {
+            self.send(input);
+        }
+    }
+}
+
+/// The MIDI bytes of a host event, and how many of the three are used.
+fn midi_message(event: &NoteEvent<()>) -> Option<([u8; 3], usize)> {
+    let seven = |value: f32| (value * 127.0).round().clamp(0.0, 127.0) as u8;
+    Some(match *event {
+        NoteEvent::NoteOn {
+            channel,
+            note,
+            velocity,
+            ..
+        } => (
+            [0x90 | channel & 0x0F, note & 0x7F, seven(velocity).max(1)],
+            3,
+        ),
+        NoteEvent::NoteOff {
+            channel,
+            note,
+            velocity,
+            ..
+        } => ([0x80 | channel & 0x0F, note & 0x7F, seven(velocity)], 3),
+        NoteEvent::PolyPressure {
+            channel,
+            note,
+            pressure,
+            ..
+        } => ([0xA0 | channel & 0x0F, note & 0x7F, seven(pressure)], 3),
+        NoteEvent::MidiChannelPressure {
+            channel, pressure, ..
+        } => ([0xD0 | channel & 0x0F, seven(pressure), 0], 2),
+        NoteEvent::MidiPitchBend { channel, value, .. } => {
+            let raw = (value * 16383.0).round().clamp(0.0, 16383.0) as u16;
+            let (lsb, msb) = ((raw & 0x7F) as u8, (raw >> 7 & 0x7F) as u8);
+            ([0xE0 | channel & 0x0F, lsb, msb], 3)
+        }
+        NoteEvent::MidiCC {
+            channel, cc, value, ..
+        } => ([0xB0 | channel & 0x0F, cc & 0x7F, seven(value)], 3),
+        NoteEvent::MidiProgramChange {
+            channel, program, ..
+        } => ([0xC0 | channel & 0x0F, program & 0x7F, 0], 2),
+        _ => return None,
+    })
 }
 
 impl Plugin for EightPlugin {
@@ -126,7 +205,7 @@ impl Plugin for EightPlugin {
         &mut self,
         _audio_io_layout: &AudioIOLayout,
         buffer_config: &BufferConfig,
-        _context: &mut impl InitContext<Self>,
+        context: &mut impl InitContext<Self>,
     ) -> bool {
         self.engine
             .set_sample_rate(f64::from(buffer_config.sample_rate));
@@ -140,11 +219,18 @@ impl Plugin for EightPlugin {
             self.scratch_l.resize(max_n, 0.0);
             self.scratch_r.resize(max_n, 0.0);
         }
-        self.engine.join(&self.params.xmod, self.studio, max_n);
+        self.wait = self.engine.join(&self.params.xmod, self.studio, max_n);
+        context.set_latency_samples(self.wait.frames());
         true
     }
 
     fn reset(&mut self) {
+        // Controllers and knobs stay as the host set them.
+        while let Some((_, input)) = self.inputs.pop_before(u64::MAX) {
+            if !matches!(input, Input::Midi([0x80..0xB0, ..], _)) {
+                self.send(input);
+            }
+        }
         self.engine.all_notes_off();
     }
 
@@ -160,6 +246,12 @@ impl Plugin for EightPlugin {
             return ProcessStatus::Normal;
         }
 
+        // The host hears of it only when it changes.
+        let wait = self.wait.frames();
+        context.set_latency_samples(wait);
+        let now = self.played;
+        let due = now + u64::from(wait);
+
         // Sync DAW-automated master performance encoders (E1..E8 -> FSVR CCs)
         let cur_cc = [
             self.params.knob1.value(),
@@ -174,30 +266,47 @@ impl Plugin for EightPlugin {
         // A patch load drops the knobs' offsets inside the engine, but the host still shows them:
         // send every knob that isn't at rest again.
         self.engine.drain_commands();
-        if self.engine.patch_loads() != self.last_patch_loads {
+        let loaded = self.engine.patch_loads() != self.last_patch_loads;
+        if loaded {
             self.last_patch_loads = self.engine.patch_loads();
             self.last_cc = KNOBS_AT_REST;
         }
         for i in 0..8 {
             if cur_cc[i] != self.last_cc[i] {
                 self.last_cc[i] = cur_cc[i];
-                let msg = [0xB0, CC_NUMS[i], cur_cc[i].clamp(0, 127) as u8];
-                self.engine.send_midi_direct(&msg);
+                let value = cur_cc[i].clamp(0, 127) as u8;
+                let input = Input::Midi([0xB0, CC_NUMS[i], value], 3);
+                // The new patch should not sound without them until they are due.
+                if loaded {
+                    self.send(input);
+                } else {
+                    self.send_at(due, input);
+                }
             }
         }
         let fx_byp = self.params.fx_bypass.value();
         if fx_byp != self.last_fx_bypass {
             self.last_fx_bypass = fx_byp;
-            self.engine.set_fx_bypass_direct(fx_byp);
+            self.send_at(due, Input::FxBypass(fx_byp));
+        }
+        while let Some(event) = context.next_event() {
+            if let Some((bytes, len)) = midi_message(&event) {
+                let at = event.timing().min(num_samples as u32);
+                self.send_at(due + u64::from(at), Input::Midi(bytes, len));
+            }
         }
 
-        let moment = Moment::new(context.transport(), self.params.macros());
+        let macros = self.macros.next(now, self.params.macros(), wait);
+        let moment = Moment::new(context.transport(), wait, macros);
         self.engine.xmod.follow(moment);
+        let offline = context.process_mode() == ProcessMode::Offline;
+        self.engine.xmod.set_offline(offline);
 
-        // Forward incoming MIDI events (sample-accurate chunking)
+        // Play what is due, each at its sample
+        let end = now + num_samples as u64;
         let mut cursor = 0usize;
-        while let Some(ev) = context.next_event() {
-            let timing = (ev.timing() as usize).min(num_samples);
+        while let Some((at, input)) = self.inputs.pop_before(end + 1) {
+            let timing = at.saturating_sub(now) as usize;
             if timing > cursor {
                 self.engine.process_block(
                     &mut self.scratch_l[cursor..timing],
@@ -205,66 +314,9 @@ impl Plugin for EightPlugin {
                 );
                 cursor = timing;
             }
-            match ev {
-                NoteEvent::NoteOn {
-                    channel,
-                    note,
-                    velocity,
-                    ..
-                } => {
-                    let v = (velocity * 127.0).round().clamp(1.0, 127.0) as u8;
-                    self.engine
-                        .send_midi_direct(&[0x90 | (channel & 0x0F), note & 0x7F, v]);
-                }
-                NoteEvent::NoteOff {
-                    channel,
-                    note,
-                    velocity,
-                    ..
-                } => {
-                    let v = (velocity * 127.0).round().clamp(0.0, 127.0) as u8;
-                    self.engine
-                        .send_midi_direct(&[0x80 | (channel & 0x0F), note & 0x7F, v]);
-                }
-                NoteEvent::PolyPressure {
-                    channel,
-                    note,
-                    pressure,
-                    ..
-                } => {
-                    let v = (pressure * 127.0).round().clamp(0.0, 127.0) as u8;
-                    self.engine
-                        .send_midi_direct(&[0xA0 | (channel & 0x0F), note & 0x7F, v]);
-                }
-                NoteEvent::MidiChannelPressure {
-                    channel, pressure, ..
-                } => {
-                    let v = (pressure * 127.0).round().clamp(0.0, 127.0) as u8;
-                    self.engine.send_midi_direct(&[0xD0 | (channel & 0x0F), v]);
-                }
-                NoteEvent::MidiPitchBend { channel, value, .. } => {
-                    let raw = (value * 16383.0).round().clamp(0.0, 16383.0) as u16;
-                    let lsb = (raw & 0x7F) as u8;
-                    let msb = ((raw >> 7) & 0x7F) as u8;
-                    self.engine
-                        .send_midi_direct(&[0xE0 | (channel & 0x0F), lsb, msb]);
-                }
-                NoteEvent::MidiCC {
-                    channel, cc, value, ..
-                } => {
-                    let v = (value * 127.0).round().clamp(0.0, 127.0) as u8;
-                    self.engine
-                        .send_midi_direct(&[0xB0 | (channel & 0x0F), cc & 0x7F, v]);
-                }
-                NoteEvent::MidiProgramChange {
-                    channel, program, ..
-                } => {
-                    self.engine
-                        .send_midi_direct(&[0xC0 | (channel & 0x0F), program & 0x7F]);
-                }
-                _ => {}
-            }
+            self.send(input);
         }
+        self.played = end;
         if cursor < num_samples {
             self.engine.process_block(
                 &mut self.scratch_l[cursor..num_samples],
@@ -303,3 +355,214 @@ impl Vst3Plugin for EightPlugin {
 
 nih_export_clap!(EightPlugin);
 nih_export_vst3!(EightPlugin);
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+
+    use zerosize_xmod::{Address, Panel, RouteState};
+
+    use super::*;
+
+    const RATE: f32 = 48_000.0;
+    const BLOCK: usize = 256;
+
+    struct Host {
+        events: VecDeque<NoteEvent<()>>,
+        latency: Cell<u32>,
+        transport: Transport,
+    }
+
+    impl InitContext<EightPlugin> for Host {
+        fn plugin_api(&self) -> PluginApi {
+            PluginApi::Clap
+        }
+        fn execute(&self, (): ()) {}
+        fn set_latency_samples(&self, samples: u32) {
+            self.latency.set(samples);
+        }
+        fn set_current_voice_capacity(&self, _: u32) {}
+    }
+
+    impl ProcessContext<EightPlugin> for Host {
+        fn plugin_api(&self) -> PluginApi {
+            PluginApi::Clap
+        }
+        fn execute_background(&self, (): ()) {}
+        fn execute_gui(&self, (): ()) {}
+        fn transport(&self) -> &Transport {
+            &self.transport
+        }
+        fn next_event(&mut self) -> Option<NoteEvent<()>> {
+            self.events.pop_front()
+        }
+        fn send_event(&mut self, _: NoteEvent<()>) {}
+        fn set_latency_samples(&self, samples: u32) {
+            self.latency.set(samples);
+        }
+        fn set_current_voice_capacity(&self, _: u32) {}
+    }
+
+    /// The plugin in a host, and what it played.
+    struct Track {
+        plugin: EightPlugin,
+        host: Host,
+        out: Vec<f32>,
+    }
+
+    impl Track {
+        fn new(studio: fn() -> Studio) -> Self {
+            let mut track = Self {
+                plugin: EightPlugin {
+                    studio,
+                    ..EightPlugin::default()
+                },
+                host: Host {
+                    events: VecDeque::new(),
+                    latency: Cell::new(u32::MAX),
+                    transport: Transport::new(RATE),
+                },
+                out: vec![],
+            };
+            track.start();
+            track
+        }
+
+        fn start(&mut self) {
+            let config = BufferConfig {
+                sample_rate: RATE,
+                min_buffer_size: None,
+                max_buffer_size: BLOCK as u32,
+                process_mode: ProcessMode::Realtime,
+            };
+            let layout = &EightPlugin::AUDIO_IO_LAYOUTS[0];
+            assert!(self.plugin.initialize(layout, &config, &mut self.host));
+        }
+
+        fn panel(&self) -> Panel {
+            self.plugin.params.xmod.panel().unwrap()
+        }
+
+        fn port(&self, port: &str) -> Address {
+            Address {
+                instance: self.panel().id(),
+                port: port.to_owned(),
+            }
+        }
+
+        fn note(&mut self, timing: u32, on: bool) {
+            let (voice_id, channel, note, velocity) = (None, 0, 60, 0.8);
+            self.host.events.push_back(if on {
+                NoteEvent::NoteOn {
+                    timing,
+                    voice_id,
+                    channel,
+                    note,
+                    velocity,
+                }
+            } else {
+                NoteEvent::NoteOff {
+                    timing,
+                    voice_id,
+                    channel,
+                    note,
+                    velocity,
+                }
+            });
+        }
+
+        fn play(&mut self) {
+            let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
+            let mut buffer = Buffer::default();
+            // SAFETY: the slices outlive the buffer and have BLOCK samples each.
+            unsafe {
+                buffer.set_slices(BLOCK, |s| {
+                    s.clear();
+                    s.extend([&mut left[..], &mut right[..]]);
+                });
+            }
+            let mut aux = AuxiliaryBuffers {
+                inputs: &mut [],
+                outputs: &mut [],
+            };
+            self.plugin.process(&mut buffer, &mut aux, &mut self.host);
+            self.out.extend(left);
+        }
+    }
+
+    /// Plays a note at sample 1100 of the last track until 3100, and returns the tracks.
+    fn song(tracks: &mut [Track]) {
+        for block in 0..40 {
+            let track = tracks.last_mut().unwrap();
+            match block {
+                4 => track.note(76, true),
+                12 => track.note(28, false),
+                _ => {}
+            }
+            for track in &mut *tracks {
+                track.panel().tick();
+                track.play();
+            }
+        }
+    }
+
+    fn tracks(studio: fn() -> Studio) -> [Track; 2] {
+        [Track::new(studio), Track::new(studio)]
+    }
+
+    #[test]
+    fn only_a_synth_that_is_modulated_waits_and_the_host_knows() {
+        thread_local!(static STUDIO: Studio = Studio::loopback());
+        let studio = || STUDIO.with(Studio::clone);
+        let mut plain = tracks(studio);
+        song(&mut plain);
+        let plain = plain.map(|t| (t.host.latency.get(), t.out));
+        assert_eq!((plain[0].0, plain[1].0), (0, 0));
+
+        let mut moved = tracks(studio);
+        let [from, to] = &moved;
+        // The LFO of a part that is off does nothing, so the notes can be compared.
+        let (source, dest) = (from.port("xmod.audio"), to.port("part.4.volume"));
+        to.panel().connect(source, dest, 1.0).unwrap();
+        for t in &moved {
+            t.panel().tick();
+        }
+        song(&mut moved);
+        assert_eq!(moved[0].host.latency.get(), 0, "it only sends");
+        let wait = moved[1].host.latency.get() as usize;
+        assert_eq!(wait, (BLOCK + 192).next_multiple_of(64));
+        assert_eq!(moved[1].panel().status()[0].state, RouteState::Live);
+
+        assert!(plain[1].1.iter().any(|x| x.abs() > 0.01));
+        let first = |x: &[f32]| x.iter().position(|x| x.abs() > 1e-4).unwrap();
+        assert_eq!(first(&moved[1].out), first(&plain[1].1) + wait);
+
+        // The host may start the plugin again because of it, and gets the same number.
+        moved[1].start();
+        assert_eq!(moved[1].host.latency.get() as usize, wait);
+    }
+
+    #[test]
+    fn a_reset_forgets_the_notes_that_wait_but_not_the_knobs() {
+        let mut track = Track::new(Studio::loopback);
+        for input in [
+            Input::Midi([0x90, 60, 100], 3),
+            Input::Midi([0xB0, 74, 90], 3),
+            Input::FxBypass(true),
+        ] {
+            track.plugin.send_at(5_000, input);
+        }
+        track.plugin.reset();
+        assert!(track.plugin.inputs.is_empty());
+        assert!(
+            track
+                .plugin
+                .shared
+                .fx_bypass
+                .load(std::sync::atomic::Ordering::Relaxed)
+        );
+        (0..30).for_each(|_| track.play());
+        assert!(track.out.iter().all(|x| x.abs() < 1e-4));
+    }
+}

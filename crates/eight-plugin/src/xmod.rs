@@ -20,7 +20,7 @@ use nih_plug::prelude::{Transport, nih_log};
 use nih_plug_egui::egui::{Rect, Ui};
 use zerosize_xmod::{
     Clock, DestInfo, Engine, Format, ModBlock, Modulate, Note, Panel, Ports, Share, SourceInfo,
-    Studio, SynthInfo,
+    Studio, SynthInfo, Wait,
 };
 use zerosize_xmod_ui::Xmod;
 
@@ -122,7 +122,7 @@ impl Modulate for Patched {
     }
 }
 
-/// Where the song is at the start of the host's buffer, and the macros.
+/// Where the song is for what the synth plays at the start of the host's buffer, and the macros.
 #[derive(Clone, Copy)]
 pub struct Moment {
     clock: Clock,
@@ -131,10 +131,10 @@ pub struct Moment {
 
 impl Moment {
     #[must_use]
-    pub fn new(transport: &Transport, macros: [f32; 4]) -> Self {
+    pub fn new(transport: &Transport, wait: u32, macros: [f32; 4]) -> Self {
         let song = transport.pos_samples().filter(|_| transport.playing);
         let clock = Clock {
-            song: song.unwrap_or(0) as f64,
+            song: song.map_or(0.0, |song| song as f64 - f64::from(wait)),
             playing: song.is_some(),
             tempo: transport.tempo.unwrap_or(120.0),
         };
@@ -182,6 +182,8 @@ impl Default for Renderer {
 
 impl Renderer {
     /// Takes the synth's place in the studio. Allocates: not for the audio thread.
+    ///
+    /// Returns how long the plugin has to delay its input, so that its routes arrive on time.
     pub fn join(
         &mut self,
         synth: &mut Patched,
@@ -189,7 +191,7 @@ impl Renderer {
         studio: impl FnOnce() -> Studio,
         host_rate: f64,
         host_buffer: usize,
-    ) {
+    ) -> Wait {
         let host_buffer = host_buffer.max(1);
         let format = Format {
             host_rate,
@@ -205,6 +207,15 @@ impl Renderer {
         }
         synth.prepare(format.engine_buffer);
         self.notes.clear();
+        let panel = seat.panel();
+        panel.map(|panel| panel.wait(&format)).unwrap_or_default()
+    }
+
+    /// Whether the host bounces: then it waits for everybody.
+    pub fn set_offline(&mut self, offline: bool) {
+        if let Some(engine) = &mut self.engine {
+            engine.set_offline(offline);
+        }
     }
 
     /// The host's next buffer starts here.

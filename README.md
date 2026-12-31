@@ -76,6 +76,8 @@ Your DAW project saves the whole edited patch.
 
 - **XMOD** lets the Zerosize synths that run at the same time modulate each other, up to audio rate, also from other tracks. Pick a source and a destination in any of them. eight-rs sends its parts, operators, envelopes, LFOs and formant sequence, and nearly every parameter of the FS1R that is an amount can be moved. A voice's and an operator's parameters move in all four parts at once. The routes are saved in your DAW project.
 
+  While a route moves eight-rs, it adds a little latency, a host buffer and 4 ms, and reports it to your DAW, so notes and modulation are both on time when the song plays. Played live, it answers that much later. Without such a route nothing changes. Routes in a loop, such as two synths that move each other, stay about a buffer late, and the page shows it. Logic Pro and GarageBand may need the plugin reloaded after the first route is added or the last one removed.
+
 ![The XMOD page](docs/media/xmod.png)
 
 - **ANALYZER** shows the output as a spectrum, an oscilloscope, level meters and stereo correlation.
