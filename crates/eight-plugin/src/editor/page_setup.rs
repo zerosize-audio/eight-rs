@@ -208,8 +208,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
             });
             if sc_idx != prev_sc {
                 let s = SCALE_VALS[sc_idx];
-                ed.settings.ui_scale = s;
-                os_files::save_settings(&ed.settings);
+                ed.settled_scale = Some(s);
                 ed.params
                     .editor_state
                     .set_requested_size(scale::size_for(s));

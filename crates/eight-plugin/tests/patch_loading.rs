@@ -600,10 +600,25 @@ fn every_page_draws_for_every_init_patch_and_with_an_fseq() {
         for page in 0..9 {
             rig.ed.page = page;
             let input = nih_plug_egui::egui::RawInput::default();
-            let out = ctx.run(input, |ctx| rig.ed.show(ctx, None));
+            let mut out = ctx.run_ui(input, |ui| rig.ed.show(ui, None));
+            out.textures_delta.clear();
             assert_ne!(out.shapes.len(), 0, "page {page}");
         }
         assert_eq!(rig.ed.patch, before, "drawing changed the patch");
+    }
+}
+
+/// A dropped file, as the window hands it over.
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+
+impl nih_plug_egui::egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
     }
 }
 
@@ -618,13 +633,11 @@ fn a_file_dropped_on_the_window_is_imported_by_its_extension() {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
         let input = nih_plug_egui::egui::RawInput {
-            dropped_files: vec![nih_plug_egui::egui::DroppedFile {
-                path: Some(path),
-                ..Default::default()
-            }],
+            dropped_files: vec![Arc::new(Dropped(path))],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| rig.ed.show(ctx, None));
+        ctx.run_ui(input, |ui| rig.ed.show(ui, None))
+            .drop_without_applying_deltas();
         rig.ed.status_msg.clone().unwrap_or_default()
     };
     let syx = drop("F.SYX", &bulk_dump(0x60, 0, 0, &fseq("TALKING ")));

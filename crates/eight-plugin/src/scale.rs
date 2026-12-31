@@ -34,9 +34,15 @@ pub fn fit(window: (u32, u32)) -> f32 {
     window::fit_scale(window, DESIGN_SIZE)
 }
 
-/// Sync `ctx.zoom_factor()` to the current `EguiState` window size (call once per frame
-/// before laying out the editor). Disables egui's keyboard zoom so scale always matches
-/// the host window.
+/// Whether a `window` is at `scale`: the host applied the size asked for, and didn't refuse it.
+#[must_use]
+pub fn applied(scale: f32, window: (u32, u32)) -> bool {
+    window == size_for(scale)
+}
+
+/// Sync `ctx.zoom_factor()` to the current `EguiState` window size. Call first in every pass: the
+/// kit then lays a frame out again for a window that changed size. Disables egui's keyboard zoom
+/// so the scale always matches the host window.
 pub fn apply_zoom(ctx: &egui::Context, state: &EguiState) {
     window::apply_zoom_within(ctx, state.size(), DESIGN_SIZE, LIMITS);
 }
@@ -56,9 +62,9 @@ pub fn grip(ui: &mut Ui, state: &EguiState) -> Option<f32> {
 mod tests {
     use super::*;
     use nih_plug_egui::egui::{
-        CentralPanel, Event, Frame, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2, pos2,
+        CentralPanel, Event, Frame, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2,
+        ViewportCommand, ViewportId, pos2,
     };
-    use nih_plug_egui::{PointerHold, restated_pointer};
 
     #[test]
     fn default_size_fits_a_laptop() {
@@ -66,6 +72,12 @@ mod tests {
         assert_eq!(size_for(MIN_SCALE), (640, 480));
         assert_eq!(size_for(1.0), (1280, 960));
         assert_eq!(size_for(MAX_SCALE), (2048, 1536));
+    }
+
+    #[test]
+    fn a_scale_is_applied_only_at_its_size() {
+        assert!(applied(1.0, (1280, 960)));
+        assert!(!applied(1.0, (800, 600)), "the host refused");
     }
 
     #[test]
@@ -77,64 +89,85 @@ mod tests {
             ..RawInput::default()
         };
         let state = EguiState::from_size(800, 600);
-        let _ = ctx.run(input(0.0), |c| apply_zoom(c, &state));
+        ctx.run_ui(input(0.0), |ui| apply_zoom(ui.ctx(), &state))
+            .drop_without_applying_deltas();
         assert!(!ctx.options(|o| o.zoom_with_keyboard));
         assert!((ctx.zoom_factor() - 0.625).abs() < 1e-6);
 
         let state = EguiState::from_size(1280, 960);
-        let _ = ctx.run(input(0.1), |c| apply_zoom(c, &state));
+        ctx.run_ui(input(0.1), |ui| apply_zoom(ui.ctx(), &state))
+            .drop_without_applying_deltas();
         assert!((ctx.zoom_factor() - 1.0).abs() < 1e-6);
 
         let state = EguiState::from_size(1600, 600);
-        let _ = ctx.run(input(0.2), |c| apply_zoom(c, &state));
+        ctx.run_ui(input(0.2), |ui| apply_zoom(ui.ctx(), &state))
+            .drop_without_applying_deltas();
         assert!((ctx.zoom_factor() - fit((1600, 600))).abs() < 1e-6);
     }
 
-    /// Simulates the resize grip in a host (AU/CLAP/VST3) that grants every requested size,
-    /// fed the exact way vendored `egui-baseview`'s `EguiWindow` feeds egui.
+    /// A window in a host (AU/CLAP/VST3) that grants every requested size, fed the way vendored
+    /// `egui-baseview`'s `EguiWindow` feeds egui: one screen per frame, the pointer unzoomed.
     struct MockHostWindow {
         ctx: egui::Context,
         size: (u32, u32),
+        native_ppp: f32,
         pointer: Pos2,
-        pointer_zoom: f32,
+    }
+
+    /// What the last pass of a frame was laid out as.
+    struct Laid {
+        points: Vec2,
+        pixels: Vec2,
+        inner_size: Option<Vec2>,
     }
 
     impl MockHostWindow {
-        fn new() -> Self {
+        fn new(native_ppp: f32) -> Self {
             Self {
                 ctx: egui::Context::default(),
                 size: size_for(DEFAULT_SCALE),
+                native_ppp,
                 pointer: Pos2::ZERO,
-                pointer_zoom: 1.0,
             }
         }
 
         fn move_to(&mut self, native: Pos2) -> Event {
             self.pointer = native;
-            self.pointer_zoom = self.ctx.zoom_factor();
-            Event::PointerMoved(native / self.pointer_zoom)
+            Event::PointerMoved(native / self.ctx.zoom_factor())
         }
 
-        fn frame(&mut self, mut events: Vec<Event>) {
-            let zoom = self.ctx.zoom_factor();
-            if let Some(pos) = restated_pointer(Some(self.pointer), self.pointer_zoom, zoom) {
-                self.pointer_zoom = zoom;
-                events.push(Event::PointerMoved(pos));
+        fn button(&self, pressed: bool) -> Event {
+            Event::PointerButton {
+                pos: self.pointer / self.ctx.zoom_factor(),
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
             }
+        }
+
+        /// One frame. `resize` is a size the host grants as the update starts, which is when
+        /// `nih_plug_egui` resizes the window; the grip is drawn and takes what it asks for.
+        fn frame(&mut self, events: Vec<Event>, mut resize: Option<(u32, u32)>) -> Laid {
             let window = Vec2::new(self.size.0 as f32, self.size.1 as f32);
             let mut input = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, window / zoom)),
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    window / self.ctx.zoom_factor(),
+                )),
                 events,
                 ..RawInput::default()
             };
             let viewport = input.viewports.entry(input.viewport_id).or_default();
-            viewport.native_pixels_per_point = Some(1.0);
-            self.ctx.begin_pass(input);
-            let state = EguiState::from_size(self.size.0, self.size.1);
-            apply_zoom(&self.ctx, &state);
-            CentralPanel::default()
-                .frame(Frame::NONE)
-                .show(&self.ctx, |ui| {
+            viewport.native_pixels_per_point = Some(self.native_ppp);
+            let mut points = Vec2::ZERO;
+            let mut output = self.ctx.run_ui(input, |ui| {
+                if let Some(size) = resize.take() {
+                    self.size = size;
+                }
+                let state = EguiState::from_size(self.size.0, self.size.1);
+                apply_zoom(ui.ctx(), &state);
+                points = ui.ctx().viewport_rect().size();
+                CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                     let ev = window::resize_grip_within(
                         ui,
                         self.size,
@@ -144,52 +177,100 @@ mod tests {
                     );
                     self.size = ev.request.unwrap_or(self.size);
                 });
-            let _ = self.ctx.end_pass();
+            });
+            let inner_size = output.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .rev()
+                .find_map(|c| match c {
+                    ViewportCommand::InnerSize(size) => Some(*size * self.ctx.zoom_factor()),
+                    _ => None,
+                });
+            let pixels = points * output.pixels_per_point;
+            output.textures_delta.clear();
+            Laid {
+                points,
+                pixels,
+                inner_size,
+            }
+        }
+    }
+
+    #[test]
+    fn a_resize_inside_a_frame_is_laid_out_for_the_new_window() {
+        for ppp in [1.0, 2.0] {
+            let mut window = MockHostWindow::new(ppp);
+            window.frame(vec![], None);
+            for size in [
+                (1000, 750),
+                (1280, 960),
+                (1600, 1200),
+                (880, 660),
+                (640, 480),
+                (800, 600),
+            ] {
+                let laid = window.frame(vec![], Some(size));
+                let design = Vec2::new(DESIGN_SIZE.0 as f32, DESIGN_SIZE.1 as f32);
+                let asked = Vec2::new(size.0 as f32, size.1 as f32);
+                assert!(
+                    (laid.points - design).length() < 0.01,
+                    "{size:?} at {ppp}x: laid out at {} points",
+                    laid.points
+                );
+                assert!(
+                    (laid.pixels - asked * ppp).length() < 0.01,
+                    "{size:?} at {ppp}x: laid out at {} pixels",
+                    laid.pixels
+                );
+                let inner = laid.inner_size.expect("the window is asked for its size");
+                assert!((inner - asked).length() < 0.01, "{size:?}: asked {inner}");
+            }
         }
     }
 
     #[test]
     fn a_grip_held_still_stays_at_the_size_it_was_dragged_to() {
-        let mut window = MockHostWindow::new();
-        window.frame(vec![]);
-        let grip_pos = pos2(796.0, 596.0);
-        let moved = window.move_to(grip_pos);
-        window.frame(vec![moved]);
-        let press = Event::PointerButton {
-            pos: grip_pos / window.ctx.zoom_factor(),
-            button: PointerButton::Primary,
-            pressed: true,
-            modifiers: Modifiers::NONE,
-        };
-        window.frame(vec![press]);
+        let mut window = MockHostWindow::new(1.0);
+        window.frame(vec![], None);
+        let moved = window.move_to(pos2(796.0, 596.0));
+        window.frame(vec![moved], None);
+        let press = window.button(true);
+        window.frame(vec![press], None);
 
-        // Drag outward past the window's old edge, then hold still with button down.
+        // Drag outward past the window's old edge, then hold still with button down. The corner
+        // keeps the 4 px it was grabbed from, so the window is that much past the pointer.
         let moved = window.move_to(pos2(960.0, 720.0));
-        window.frame(vec![moved]);
+        window.frame(vec![moved], None);
         for _ in 0..20 {
-            window.frame(vec![]);
-            assert_eq!(window.size, (960, 720));
+            window.frame(vec![], None);
+            assert_eq!(window.size, (965, 724));
         }
     }
 
     #[test]
-    fn a_drag_out_of_the_window_keeps_its_pointer_until_the_last_release() {
-        let mut hold = PointerHold::default();
-        assert!(hold.cursor_left(), "no button held: pointer is gone");
+    fn a_drag_goes_on_outside_the_window_until_the_button_is_released() {
+        let mut window = MockHostWindow::new(1.0);
+        window.frame(vec![], None);
+        let moved = window.move_to(pos2(796.0, 596.0));
+        window.frame(vec![moved], None);
+        let press = window.button(true);
+        window.frame(vec![press], None);
 
-        hold.pressed();
-        hold.pressed();
-        assert!(!hold.cursor_left(), "drag continues outside the window");
-        assert!(!hold.released(), "one button still held");
-        assert!(
-            hold.released(),
-            "last button released outside: pointer gone"
-        );
-        assert!(!hold.released(), "stray release changes nothing");
+        // The system reports the pointer gone as it leaves, button still held.
+        let moved = window.move_to(pos2(960.0, 720.0));
+        window.frame(vec![moved, Event::PointerGone], None);
+        let moved = window.move_to(pos2(1120.0, 840.0));
+        window.frame(vec![moved], None);
+        window.frame(vec![], None);
+        assert_eq!(window.size, (1125, 844));
 
-        hold.pressed();
-        assert!(!hold.cursor_left());
-        hold.entered();
-        assert!(!hold.released(), "back inside: pointer stays");
+        window.pointer = pos2(1300.0, 975.0);
+        let release = window.button(false);
+        window.frame(vec![release], None);
+        let size = window.size;
+        let moved = window.move_to(pos2(700.0, 525.0));
+        window.frame(vec![moved], None);
+        window.frame(vec![], None);
+        assert_eq!(window.size, size, "the release outside ended the drag");
     }
 }

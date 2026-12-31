@@ -10,7 +10,7 @@ Contributions are welcome — bug reports, DSP/UI fixes, Linux/Windows build fix
 
 ## Local Setup
 
-Requirements: **Rust 1.88+**, **CMake 3.24+**, and a **C++20 compiler**.
+Requirements: **Rust 1.95+**, **CMake 3.24+**, and a **C++20 compiler**.
 
 ```sh
 git clone --recursive https://github.com/zerosize-audio/eight-rs.git

@@ -96,7 +96,7 @@ Drag the bottom-right corner to resize the window, from 50% to 160%. Double-clic
 
 ## Building
 
-You need Rust 1.88 or newer, CMake 3.24 or newer, and a C++20 compiler. Clone with `--recursive` so the `vendor/FSVR` and `synp` submodules come along:
+You need Rust 1.95 or newer, CMake 3.24 or newer, and a C++20 compiler. Clone with `--recursive` so the `vendor/FSVR` and `synp` submodules come along:
 
 ```sh
 git clone --recursive https://github.com/zerosize-audio/eight-rs.git

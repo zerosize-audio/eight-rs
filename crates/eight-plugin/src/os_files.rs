@@ -15,9 +15,7 @@ use std::sync::mpsc;
 
 use eight_core::patch::EpromCatalog;
 use serde::{Deserialize, Serialize};
-
-#[cfg(target_os = "macos")]
-use crate::mac_dialog;
+use zerosize_dialog::FileDialog;
 
 pub const FS1R_EPROM_SIZE: usize = 2 * 1024 * 1024; // 2 MB v1.20 EPROM image
 
@@ -162,25 +160,24 @@ pub fn resolve_eprom_path(input: &Path) -> Result<PathBuf, String> {
     Ok(input.to_path_buf())
 }
 
-/// A file the user picked, or why there was no dialog to pick it in.
-pub type Picked = Result<PathBuf, String>;
+/// A file the user picked.
+pub type Picked = PathBuf;
 
-/// Pick a file asynchronously without ever blocking or re-entering `baseview` on macOS.
+/// Pick a file asynchronously without ever blocking or re-entering `baseview`.
 pub fn pick_file_async(
     title: &'static str,
     exts: &'static [&'static str],
     tx: mpsc::Sender<Picked>,
 ) {
-    let dialog = move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .add_filter(title, exts)
-            .pick_file()
-    };
-    #[cfg(target_os = "macos")]
-    mac_dialog::show(dialog, mac_dialog::OPEN, vec![title.to_owned()], tx);
-    #[cfg(not(target_os = "macos"))]
-    show_dialog(dialog, tx);
+    show_dialog(
+        move || {
+            FileDialog::new()
+                .set_title(title)
+                .add_filter(title, exts)
+                .pick_file()
+        },
+        tx,
+    );
 }
 
 /// Save a file asynchronously without blocking the DAW UI thread.
@@ -190,29 +187,26 @@ pub fn save_file_async(
     exts: &'static [&'static str],
     tx: mpsc::Sender<Picked>,
 ) {
-    #[cfg(target_os = "macos")]
-    let args = vec![title.to_owned(), default_name.clone()];
-    let dialog = move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .set_file_name(&default_name)
-            .add_filter(title, exts)
-            .save_file()
-    };
-    #[cfg(target_os = "macos")]
-    mac_dialog::show(dialog, mac_dialog::SAVE, args, tx);
-    #[cfg(not(target_os = "macos"))]
-    show_dialog(dialog, tx);
+    show_dialog(
+        move || {
+            FileDialog::new()
+                .set_title(title)
+                .set_file_name(default_name)
+                .add_filter(title, exts)
+                .save_file()
+        },
+        tx,
+    );
 }
 
-#[cfg(not(target_os = "macos"))]
+/// The kit's dialog blocks its thread until it is closed, so it is asked for on one of its own.
 fn show_dialog(
     dialog: impl FnOnce() -> Option<PathBuf> + Send + 'static,
     tx: mpsc::Sender<Picked>,
 ) {
     std::thread::spawn(move || {
         if let Some(path) = dialog() {
-            let _ = tx.send(Ok(path));
+            let _ = tx.send(path);
         }
     });
 }
