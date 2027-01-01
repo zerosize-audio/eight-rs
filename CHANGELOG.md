@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The header and the tab bar stand on bands of a slightly different colour, and the frame around the page is gone.
 - Text is crisper, most visibly on 1x displays. The editor moved to egui 0.37 and the current Zerosize UI kit. Building from source now needs Rust 1.95.
 - File dialogs now come from the UI kit. On a Mac that is slow to show its file panel, the status line no longer says so or suggests dropping the file on the window.
 
