@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A drag of the resize grip goes on when the pointer leaves the window, and a button released outside ends it.
 - A window scale the host refuses is no longer kept for new instances.
 - On Linux, opening a text field no longer crashes the plugin, and it takes the keyboard.
+- On Windows, a VST3 host that handles window messages while it takes a parameter change no longer crashes when the editor changes one.
 
 ## [0.1.4] - 2026-12-30
 
