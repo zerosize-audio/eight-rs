@@ -43,7 +43,7 @@ The build compiles a **modified** copy of it: `crates/eight-core/patches/fsvr-xm
 | [synp](https://github.com/WouterVanNifterick/synp) (submodule of FSVR) | FSVR's patch file format | MIT; its SQLite is public domain, its spec CC BY 4.0 |
 | [zerosize-ui](https://github.com/zerosize-audio/ui) | Editor controls | MIT or Apache-2.0 |
 | [randomize](https://github.com/zerosize-audio/randomize) | **RANDOM** | MIT or Apache-2.0 |
-| Geist and Geist Mono (in zerosize-ui) | Fonts | SIL Open Font License 1.1 |
+| Geist and Geist Mono (in zerosize-ui and `docs/help`) | Fonts | SIL Open Font License 1.1 |
 | [nice-plug](https://codeberg.org/RustAudio/nice-plug) (`nice-plug` and `nice-plug-core` in `vendor/`, modified) | Plugin framework | ISC |
 | [vst3](https://crates.io/crates/vst3) | VST3 bindings | MIT or Apache-2.0 |
 | [egui-baseview](https://codeberg.org/RustAudio/egui-baseview) (in `vendor/`, modified) | Editor window | MIT or Apache-2.0 |

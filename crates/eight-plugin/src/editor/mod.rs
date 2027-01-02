@@ -58,6 +58,18 @@ pub const TAB_NAMES: [&str; 11] = [
     "SETUP",
 ];
 
+/// The user guide: `docs/index.html`, which `.github/workflows/pages.yml` publishes.
+pub const GUIDE: &str = "https://zerosize-audio.github.io/eight-rs/";
+
+/// The part of the guide about the page `tab`.
+#[must_use]
+pub fn guide(tab: usize) -> String {
+    format!(
+        "{GUIDE}#{}",
+        TAB_NAMES[tab].to_lowercase().replace(' ', "-")
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Page {
@@ -682,6 +694,11 @@ impl EditorUi {
                             ui.add(Readout::new("VOICES", &voices_txt).accent(voices > 0));
                         },
                         |ui| {
+                            let help = Button::new("?").width(metrics::BUTTON_H);
+                            if ui.add(help).clicked() {
+                                let guide = egui::OpenUrl::new_tab(guide(self.page));
+                                ui.ctx().open_url(guide);
+                            }
                             if on_xmod {
                                 return self.params.xmod.tools(ui);
                             }

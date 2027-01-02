@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eight-rs user guide</title>
+<meta name="description" content="How eight-rs works: FM and formant operators, formant sequences, every page and knob, and shortcuts.">
+<meta name="theme-color" content="#415872">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%2338506b'/%3E%3Cg fill='none' stroke-width='1.6'%3E%3Ccircle cx='8' cy='5' r='2.6' stroke='%23f5f9ff'/%3E%3Ccircle cx='8' cy='10.8' r='3' stroke='%23ff9238'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="preload" href="help/Geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="help/help.css">
+<script src="help/help.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="own" href="#top">eight-rs <span>user guide</span></a>
+  <a href="https://github.com/zerosize-audio/eight-rs">source</a>
+  <a href="https://github.com/zerosize-audio/eight-rs/releases/latest">download</a>
+</header>
+
+<div class="first" id="top">
+  <h1>eight-rs</h1>
+  <div class="say">
+    <p>A Yamaha FS1R as a plugin. Eight FM operators beside eight made of noise, and formants that move, so it can be a glassy piano, a choir, or something that nearly talks.</p>
+    <p>CLAP and VST3 for macOS, Windows and Linux. Audio Unit for macOS. Free and open source.</p>
+  </div>
+</div>
+
+<div class="book">
+<nav class="index" aria-label="Contents">
+  <a href="#start"><i>1</i>start</a>
+  <a href="#home"><i>2</i>home</a>
+  <a href="#programs"><i>3</i>programs</a>
+  <a href="#parts"><i>4</i>parts</a>
+  <a class="sub" href="#controllers">controllers</a>
+  <a href="#ops"><i>5</i>ops</a>
+  <a class="sub" href="#algorithms">algorithms</a>
+  <a class="sub" href="#forms">forms</a>
+  <a class="sub" href="#envelope">envelope</a>
+  <a href="#formant"><i>6</i>formant</a>
+  <a class="sub" href="#sequence">fseq</a>
+  <a class="sub" href="#breath">breath</a>
+  <a href="#filter"><i>7</i>filter</a>
+  <a class="sub" href="#lfos">lfos</a>
+  <a href="#fx"><i>8</i>fx</a>
+  <a href="#xmod"><i>9</i>xmod</a>
+  <a href="#all-params"><i>10</i>all params</a>
+  <a href="#analyzer"><i>11</i>analyzer</a>
+  <a href="#setup"><i>12</i>setup</a>
+  <a href="#shortcuts"><i>13</i>shortcuts</a>
+  <a href="#help"><i>14</i>if it is silent</a>
+</nav>
+
+<main>
+<section id="start">
+  <h2><i>1</i>start</h2>
+  <ol class="steps">
+    <li>Put eight-rs on an instrument track, and play. It has sounds from the start.</li>
+    <li>On <b>HOME</b>, click the arrows beside the number to go through the patches.</li>
+    <li>Turn <b>CUTOFF</b>, <b>FORMANT</b> and <b>FM DEPTH</b>, at the bottom.</li>
+    <li>Choose a <b>TYPE</b> and press <b>RANDOM</b>. Press it again. <b>UNDO</b> brings back what you liked.</li>
+    <li>Click a block of the chain to see what makes the sound.</li>
+  </ol>
+  <h3>Install</h3>
+  <p>The easy way is <a href="https://github.com/zerosize-audio/manager#install">Zerosize Audio Manager</a>, a free app for macOS, Windows and Linux. Find eight-rs in its list and press <b>INSTALL</b>. It puts the plugins where your DAW looks for them and offers each update.</p>
+  <p>Or do it by hand. Take the zip for your system from the <a href="https://github.com/zerosize-audio/eight-rs/releases/latest">latest release</a>, and copy the format your DAW uses:</p>
+  <table class="keys">
+    <tr><th>macOS</th><td><code>~/Library/Audio/Plug-Ins</code>, in <code>CLAP</code>, <code>VST3</code> or <code>Components</code></td></tr>
+    <tr><th>Windows, 64-bit</th><td><code>C:\Program Files\Common Files</code>, in <code>CLAP</code> or <code>VST3</code></td></tr>
+    <tr><th>Linux, x86-64</th><td><code>~/.clap</code> or <code>~/.vst3</code></td></tr>
+  </table>
+  <h3 id="eprom">The EPROM</h3>
+  <p>You don't need one to play. An image of the FS1R's v1.20 EPROM, 2 MB in size, adds the factory library: 384 performances, 1,408 voices and 90 formant sequences. The image is Yamaha's, and eight-rs can't give you one; the <a href="https://github.com/zerosize-audio/eight-rs#get-the-eprom">readme</a> says more.</p>
+  <p>Drop the <code>.bin</code>, <code>.rom</code> or <code>.zip</code> on the window, or choose it on <a href="#setup">setup</a>. Every new instance then finds it by itself.</p>
+</section>
+
+<section id="home">
+  <h2><i>2</i>home</h2>
+  <p class="lead">One patch, its four parts, and the way from the operators to the output.</p>
+  <svg class="front" viewBox="0 0 1280 960" role="group" aria-label="Drawing of the HOME page, with numbers that lead to the list below">
+    <rect class="d" x="1" y="1" width="1278" height="958" rx="8"/>
+    <path class="d" d="M0 60H1280M0 880H1280M40 30H146M196 30H277M318 30H408M448 30H574"/>
+    <g class="s"><rect x="733" y="13" width="76" height="34" rx="3"/><rect x="822" y="13" width="134" height="34" rx="17"/><rect x="969" y="13" width="124" height="34" rx="17"/><rect x="1106" y="13" width="86" height="34" rx="3"/><rect x="1204" y="13" width="36" height="34" rx="3"/></g>
+    <circle class="d" cx="841" cy="30" r="4"/><circle cx="988" cy="30" r="4" style="fill:var(--accent)"/>
+    <text x="1222" y="37" text-anchor="middle" style="font-size:19px;fill:var(--ink)">?</text>
+    <path class="d" d="M43 173l-8 10 8 10M329 173l8 10 -8 10"/><text x="92" y="222" style="font-size:112px;fill:var(--ink)">001</text>
+    <text x="518" y="162" style="font-size:52px;fill:var(--ink);font-family:var(--sans)">Formant Pad</text><path class="d" d="M518 196H750"/>
+    <path class="d" d="M518 236H574M594 236H870"/><circle class="dot" cx="870" cy="236" r="7"/><rect class="s" x="950" y="219" width="154" height="35" rx="3"/><rect class="s" x="1118" y="219" width="96" height="35" rx="3"/>
+    <path class="d" d="M518 288H554M937 288H984M1007 288H1036M1060 288H1090M1113 288H1172M1196 288H1214"/><rect class="s" x="594" y="271" width="276" height="35" rx="3"/><path class="d" d="M843 285h12l-6 7z"/>
+    <path class="on" d="M1007 299H1036" style="stroke-width:3"/>
+    <g class="d"><circle cx="78" cy="384" r="29"/><circle cx="328" cy="384" r="29"/><circle cx="78" cy="466" r="29"/><circle cx="328" cy="466" r="29"/></g>
+    <path class="d" d="M124 373H196M124 396H286M374 373H446M374 396H398M124 455H196M124 478H148M374 455H446M374 478H398"/>
+    <path class="d" d="M556 406H1212M569 457H654M719 457H804M876 457H948M1020 457H1105M1195 457H1229"/>
+    <g class="s"><circle cx="611" cy="406" r="29"/><circle cx="761" cy="406" r="29"/><circle cx="911" cy="406" r="29"/><circle cx="1062" cy="406" r="29"/><circle cx="1212" cy="406" r="29"/></g>
+    <g style="fill:var(--accent)"><circle cx="78" cy="384" r="6"/><circle cx="611" cy="406" r="6"/><circle cx="761" cy="406" r="6"/><circle cx="911" cy="406" r="6"/><circle cx="1062" cy="406" r="6"/><circle cx="1212" cy="406" r="6"/></g>
+    <path class="d" d="M40 536H1240"/>
+    <circle class="d" cx="118" cy="664" r="56"/><circle class="dot" cx="118" cy="608" r="6"/><circle class="d" cx="268" cy="664" r="56"/><circle class="dot" cx="268" cy="608" r="6"/><circle class="d" cx="418" cy="664" r="56"/><circle class="dot" cx="418" cy="608" r="6"/><circle class="d" cx="568" cy="664" r="56"/><circle class="dot" cx="568" cy="608" r="6"/><circle class="d" cx="718" cy="664" r="56"/><circle class="dot" cx="718" cy="608" r="6"/><circle class="d" cx="868" cy="664" r="56"/><circle class="dot" cx="868" cy="608" r="6"/><circle class="d" cx="1018" cy="664" r="56"/><circle class="dot" cx="1018" cy="608" r="6"/><circle class="d" cx="1168" cy="664" r="56"/><circle class="dot" cx="1168" cy="608" r="6"/>
+    <path class="d" d="M40 924H87M133 924H230M277 924H336M382 924H416M462 924H546M593 924H665M710 924H731M778 924H825M871 924H992M1038 924H1135M1181 924H1240M1264 952l12 -12M1270 954l8 -8"/><circle cx="63" cy="898" r="4" style="fill:var(--accent)"/>
+    <a href="#f1" aria-label="1, program and voices"><circle cx="600" cy="30" r="17"/><text x="600" y="37">1</text></a>
+    <a href="#f2" aria-label="2, init"><circle cx="771" cy="62" r="17"/><text x="771" y="69">2</text></a>
+    <a href="#f3" aria-label="3, audition"><circle cx="889" cy="62" r="17"/><text x="889" y="69">3</text></a>
+    <a href="#f4" aria-label="4, fx rack"><circle cx="1031" cy="62" r="17"/><text x="1031" y="69">4</text></a>
+    <a href="#f5" aria-label="5, panic"><circle cx="1149" cy="62" r="17"/><text x="1149" y="69">5</text></a>
+    <a href="#f6" aria-label="6, help"><circle cx="1222" cy="62" r="17"/><text x="1222" y="69">6</text></a>
+    <a href="#f7" aria-label="7, patch"><circle cx="378" cy="183" r="17"/><text x="378" y="190">7</text></a>
+    <a href="#f8" aria-label="8, name and state"><circle cx="866" cy="146" r="17"/><text x="866" y="153">8</text></a>
+    <a href="#f9" aria-label="9, amount, random and undo"><circle cx="744" cy="236" r="17"/><text x="744" y="243">9</text></a>
+    <a href="#f10" aria-label="10, type"><circle cx="744" cy="288" r="17"/><text x="744" y="295">10</text></a>
+    <a href="#f11" aria-label="11, scope"><circle cx="920" cy="288" r="17"/><text x="920" y="295">11</text></a>
+    <a href="#f12" aria-label="12, parts"><circle cx="203" cy="425" r="17"/><text x="203" y="432">12</text></a>
+    <a href="#f13" aria-label="13, chain"><circle cx="686" cy="406" r="17"/><text x="686" y="413">13</text></a>
+    <a href="#f14" aria-label="14, knobs"><circle cx="193" cy="736" r="17"/><text x="193" y="743">14</text></a>
+    <a href="#f15" aria-label="15, pages"><circle cx="640" cy="850" r="17"/><text x="640" y="857">15</text></a>
+    <a href="#f16" aria-label="16, size"><circle cx="1222" cy="906" r="17"/><text x="1222" y="913">16</text></a>
+  </svg>
+  <ol class="legend">
+    <li id="f1"><i>1</i><span><b>PROG</b> is the number of the patch, <b>VOICES</b> how many notes sound now. Then how many times faster than real time it runs, and <b>EPROM</b> if one is loaded.</span></li>
+    <li id="f2"><i>2</i><span><b>INIT</b> loads the first Init patch.</span></li>
+    <li id="f3"><i>3</i><span><b>AUDITION</b> plays a few notes over and over, so that you have your hands free for the knobs.</span></li>
+    <li id="f4"><i>4</i><span><b>FX RACK</b> switches all effects off and on.</span></li>
+    <li id="f5"><i>5</i><span><b>PANIC</b> ends every note.</span></li>
+    <li id="f6"><i>6</i><span><b>?</b> opens this guide at the part about the page you are on.</span></li>
+    <li id="f7"><i>7</i><span>The patch. The arrows go through the eight Init patches, or through the 384 factory performances once an <a href="#eprom">EPROM</a> is loaded.</span></li>
+    <li id="f8"><i>8</i><span>Its name, its category, the algorithm of part 1, and whether you changed it.</span></li>
+    <li id="f9"><i>9</i><span><b>RANDOM</b> makes a new patch. <b>AMOUNT</b> is how far it may go from this one: at 100 % it is a whole new sound. <b>UNDO</b> goes back, up to 32 steps.</span></li>
+    <li id="f10"><i>10</i><span><b>TYPE</b> is what it should make: a bass, a pad, a kick, something weird, or one of 12 others.</span></li>
+    <li id="f11"><i>11</i><span><b>SCOPE</b> keeps it to the operators, the filter or the effects.</span></li>
+    <li id="f12"><i>12</i><span>The four parts, each a whole voice. Click one to open it on <a href="#parts">parts</a>.</span></li>
+    <li id="f13"><i>13</i><span>The way of the sound. Click a block to open its page.</span></li>
+    <li id="f14"><i>14</i><span>Eight knobs that your DAW can automate. See below.</span></li>
+    <li id="f15"><i>15</i><span>The eleven pages.</span></li>
+    <li id="f16"><i>16</i><span>Drag the corner to make the window larger or smaller. Double-click it for the usual size.</span></li>
+  </ol>
+  <h3>The eight knobs</h3>
+  <p>They add to what the patch says, so the middle changes nothing. What the first four do is up to the patch: its <a href="#controllers">controller sets</a> decide.</p>
+  <table class="range">
+    <tr><th>KNOB 1</th><td>-64 to +63</td><td>Whatever the patch connects to it. MIDI controller 16.</td></tr>
+    <tr><th>KNOB 2</th><td>-64 to +63</td><td>The same, controller 17.</td></tr>
+    <tr><th>KNOB 3</th><td>-64 to +63</td><td>The same, controller 18.</td></tr>
+    <tr><th>KNOB 4</th><td>-64 to +63</td><td>The same, controller 19.</td></tr>
+    <tr><th>CUTOFF</th><td>-64 to +63</td><td>Opens or closes the filter of every part that has it on. Controller 74.</td></tr>
+    <tr><th>RESO</th><td>-64 to +63</td><td>The resonance of the filter. Controller 71.</td></tr>
+    <tr><th>FORMANT</th><td>-64 to +63</td><td>Moves the formants, as the voice has set up under <b>FORMANT CONTROL</b> on <a href="#all-params">all params</a>. Controller 14.</td></tr>
+    <tr><th>FM DEPTH</th><td>-64 to +63</td><td>The same with <b>FM CONTROL</b>: mostly how bright the operators make each other. Controller 15.</td></tr>
+  </table>
+</section>
+
+<section id="programs">
+  <h2><i>3</i>programs</h2>
+  <p class="lead">Every patch there is, in five banks. Click a row to load it.</p>
+  <table class="keys">
+    <tr><th>INIT</th><td>Eight patches that come with the plugin.</td></tr>
+    <tr><th>EPROM PERF</th><td>384 factory performances. A performance is everything: four parts, their voices and the effects.</td></tr>
+    <tr><th>EPROM VOICE</th><td>1,408 voices. A voice goes into the part you work on, and the rest stays.</td></tr>
+    <tr><th>EPROM FSEQ</th><td>90 formant sequences, the movements that make a patch speak. See <a href="#sequence">fseq</a>.</td></tr>
+    <tr><th>.SYX FILE</th><td>What is in the file you imported.</td></tr>
+  </table>
+  <h3>Files</h3>
+  <table class="keys">
+    <tr><th>IMPORT .SYX</th><td>Opens patches of an FS1R, and of a DX7, DX7II or TX802. A file with one patch loads it. A bank loads its first patch and lists them all. You can also drop the file on the window.</td></tr>
+    <tr><th>EXPORT .SYX</th><td>Writes the performance and its four voices, as an FS1R would send them.</td></tr>
+    <tr><th>REVERT</th><td>Back to the patch as it was when you loaded it.</td></tr>
+    <tr><th>FILTER</th><td>Searches the list.</td></tr>
+    <tr><th>NAME</th><td>The name of the patch. Type to change it.</td></tr>
+  </table>
+  <p>Your DAW project keeps the whole patch with all changes, so you need a file only to take it elsewhere.</p>
+</section>
+
+<section id="parts">
+  <h2><i>4</i>parts</h2>
+  <p class="lead">Four synths in one. Each part has its own voice, place, range and share of the effects.</p>
+  <p>Choose the part at the top, then set what it does. <b>PART ACTIVE</b> switches it on. <b>FILTER ON</b> sends it through its <a href="#filter">filter</a>, <b>INSERTION FX</b> through the insertion effect. <b>MONO</b> plays one note at a time, <b>POLY</b> as many as there are voices.</p>
+  <table class="range">
+    <tr><th>VOLUME</th><td>0 to 127</td><td>How loud the part is.</td></tr>
+    <tr><th>PAN</th><td>-63 to +63</td><td>Left or right.</td></tr>
+    <tr><th>V/U BAL</th><td>-64 to +63</td><td>Between the two halves of the voice. Far left only the voiced operators, far right only the unvoiced ones.</td></tr>
+    <tr><th>SHIFT</th><td>-24 to +24</td><td>Moves the part in semitones.</td></tr>
+    <tr><th>DETUNE</th><td>-64 to +63</td><td>Moves it very slightly. Two parts with the same voice and a different detune sound wide.</td></tr>
+    <tr><th>DRY LVL</th><td>0 to 127</td><td>How much goes straight to the output.</td></tr>
+    <tr><th>REV SEND</th><td>0 to 127</td><td>How much goes to the reverb.</td></tr>
+    <tr><th>VAR SEND</th><td>0 to 127</td><td>How much goes to the variation effect.</td></tr>
+    <tr><th>RESERVE</th><td>0 to 32</td><td>Voices that no other part can take away.</td></tr>
+    <tr><th>NOTE LO</th><td>C-1 to G9</td><td>The lowest key it answers to.</td></tr>
+    <tr><th>NOTE HI</th><td>C-1 to G9</td><td>The highest. With these two you split the keyboard.</td></tr>
+    <tr><th>PORTA TM</th><td>0 to 127</td><td>How long the glide from note to note takes.</td></tr>
+    <tr><th>PB UP</th><td>-48 to +24</td><td>Where the pitch goes with the bend wheel all the way up, in semitones.</td></tr>
+    <tr><th>PB DN</th><td>-48 to +24</td><td>And all the way down.</td></tr>
+    <tr><th>ATK OFS</th><td>-64 to +63</td><td>Makes all attacks of the part slower, or faster below zero.</td></tr>
+    <tr><th>REL OFS</th><td>-64 to +63</td><td>The same for its releases.</td></tr>
+  </table>
+  <p><b>PORTAMENTO</b> switches the glide on. <b>FINGERED</b> glides only while you hold the last key, in mono; <b>FULLTIME</b> always. <b>PERF MASTER VOL</b> is the volume of all four parts together.</p>
+  <h3 id="controllers">Controller sets</h3>
+  <p>Eight of them, <b>C1</b> to <b>C8</b>. Each takes one or more sources and moves one thing with them, in the parts you choose under <b>TARGET PARTS</b>.</p>
+  <table class="range">
+    <tr><th>DEPTH</th><td>-64 to +63</td><td>How far, and below zero the other way round.</td></tr>
+  </table>
+  <table class="keys">
+    <tr><th>Sources</th><td><b>KN 1</b> to <b>KN 4</b> are the knobs on <b>HOME</b>, and <b>MC 1</b> to <b>MC 4</b> four more controllers. <b>PBEND</b> is the bend wheel, <b>CAT</b> and <b>PAT</b> pressure on the keyboard and on a key, <b>FC</b> and <b>BC</b> a foot and a breath controller, <b>MOD W</b> the modulation wheel.</td></tr>
+    <tr><th>The part</th><td><b>VOLUME</b>, <b>PAN</b>, <b>REV SEND</b>, <b>VAR SEND</b>, <b>V/N BAL</b></td></tr>
+    <tr><th>Its voice</th><td><b>FORMANT</b>, <b>FM DEPTH</b>, <b>PITCH BIAS</b>, <b>EG BIAS</b>, <b>FREQ BIAS</b>, <b>VOICED BW</b>, <b>UNVOICE BW</b></td></tr>
+    <tr><th>Filter</th><td><b>FLT CUTOFF</b>, <b>FLT RESO</b>, <b>FEG DEPTH</b></td></tr>
+    <tr><th>Envelopes</th><td><b>EG ATTACK</b>, <b>EG DECAY</b>, <b>EG RELEASE</b>, <b>PEG INIT</b>, <b>PEG ATTACK</b>, <b>PEG REL LV</b>, <b>PEG REL TM</b></td></tr>
+    <tr><th>LFOs</th><td><b>LFO1 PITCH</b>, <b>LFO1 AMP</b>, <b>LFO1 FREQ</b>, <b>LFO1 FILT</b>, <b>LFO1 SPEED</b>, <b>LFO2 FILT</b>, <b>LFO2 SPEED</b></td></tr>
+    <tr><th>Sequence</th><td><b>FSEQ SPEED</b>, and <b>FSEQ SCRTCH</b>, which plays the sequence by hand</td></tr>
+    <tr><th>Insertion</th><td>The first 14 settings of the insertion effect, and its sends <b>INS&gt;REV</b> and <b>INS&gt;VAR</b>. What they do depends on the effect you chose.</td></tr>
+  </table>
+</section>
+
+<section id="ops">
+  <h2><i>5</i>ops</h2>
+  <p class="lead">Eight sines that bend each other. A slow bend is vibrato. A fast one makes new overtones, and that is FM.</p>
+  <div class="about">
+    <p>An operator that is heard is a carrier. One that bends another is a modulator: its <b>OUT LVL</b> isn't loudness but brightness, and its envelope is how the brightness moves.</p>
+    <p>Play with two of them. This is the modulator; the carrier is a sine at the pitch of the note.</p>
+  </div>
+  <div class="toy" data-toy="fm"></div>
+  <p>Whole numbers in <b>COARSE</b> keep it in tune. A <b>FINE</b> that isn't zero puts the overtones beside the harmonics, as in a bell.</p>
+  <h3 id="algorithms">Algorithms</h3>
+  <p><b>ALG</b> chooses who bends whom, out of 88. Here are five. The carriers stand on the line at the bottom, and every other operator bends the one below it. On the page you can click an operator to work on it, and see how loud each one is as you play.</p>
+  <div class="algs">
+    <figure><svg data-alg="1" data-carriers="12345678" data-edges="11" viewBox="0 0 200 230" role="img" aria-label="Algorithm 1"></svg><b>ALG 01</b><br>Eight side by side. Each is heard by itself, like the drawbars of an organ.</figure>
+    <figure><svg data-alg="13" data-carriers="12468" data-edges="33 34 56 78" viewBox="0 0 200 230" role="img" aria-label="Algorithm 13"></svg><b>ALG 13</b><br>Two plain ones and three pairs.</figure>
+    <figure><svg data-alg="80" data-carriers="345678" data-edges="11 13 23 14 24 15 25 16 26 17 27 18 28" viewBox="0 0 200 230" role="img" aria-label="Algorithm 80"></svg><b>ALG 80</b><br>Two that bend all six others.</figure>
+    <figure><svg data-alg="68" data-carriers="8" data-edges="11 18 28 38 48 58 68 78" viewBox="0 0 200 230" role="img" aria-label="Algorithm 68"></svg><b>ALG 68</b><br>Seven into one.</figure>
+    <figure><svg data-alg="66" data-carriers="8" data-edges="12 23 34 45 56 67 78" viewBox="0 0 200 230" role="img" aria-label="Algorithm 66"></svg><b>ALG 66</b><br>One long chain: the wildest.</figure>
+  </div>
+  <p>The loop is the operator with feedback, which bends itself. <b>FB</b> is how much: from a sine at 0 to something like a sawtooth at 7.</p>
+  <h3 id="forms">Spectral forms</h3>
+  <p>An operator needn't be a sine. It has eight forms, and the last one is what the FS1R is known for: a formant, a hill of overtones that stays where it is while the note moves. Vowels are made of these. Move <b>NOTE</b> to see it.</p>
+  <div class="toy" data-toy="form"></div>
+  <table class="keys">
+    <tr><th><b>SINE</b></th><td>One partial.</td></tr>
+    <tr><th><b>ALL 1</b>, <b>ALL 2</b></th><td>All harmonics. <b>SKIRT</b> says how many.</td></tr>
+    <tr><th><b>ODD 1</b>, <b>ODD 2</b></th><td>Only the odd ones, hollow like a clarinet.</td></tr>
+    <tr><th><b>RES 1</b>, <b>RES 2</b></th><td>A group around one harmonic. <b>BW / RES</b> chooses which, and that sounds like the sweep of a resonant filter.</td></tr>
+    <tr><th><b>FORMANT</b></th><td>A hill at a frequency of its own, which <b>COARSE</b> and <b>FINE</b> set. <b>BW / RES</b> makes it wider.</td></tr>
+  </table>
+  <p>With a <b>2</b>, <b>SKIRT</b> narrows both sides of the wave. With a <b>1</b>, only its rise, like a pulse that starts at once and fades.</p>
+  <h3>Pitch and form</h3>
+  <p><b>RATIO</b> follows the keyboard, <b>FIXED</b> always plays the same pitch. <b>KEY SYNC</b> starts the wave anew with each note. <b>EDIT ALL 8</b> sets all eight operators at once.</p>
+  <table class="range">
+    <tr><th>COARSE</th><td>0 to 31</td><td>In <b>RATIO</b> the harmonic: 1 is the note, 2 an octave up, 0 an octave down. In <b>FIXED</b>, and for a formant, each step is an octave: 11 is 14 Hz, 16 is 440 Hz, 21 is 14 kHz.</td></tr>
+    <tr><th>FINE</th><td>0 to 127</td><td>In <b>RATIO</b>, percent to add, up to 99. In <b>FIXED</b> the steps within the octave.</td></tr>
+    <tr><th>DETUNE</th><td>-15 to +15</td><td>Moves it very slightly.</td></tr>
+    <tr><th>SKIRT</th><td>0 to 7</td><td>How steep the wave is. Higher is brighter, or a wider hill.</td></tr>
+    <tr><th>BW / RES</th><td>0 to 99</td><td>The width of a formant, or the harmonic of <b>RES</b>. The other forms don't use it.</td></tr>
+    <tr><th>TRANS</th><td>-24 to +24</td><td>For a formant only: moves its pitch in semitones and leaves the hill in place.</td></tr>
+  </table>
+  <h3 id="envelope">The envelope</h3>
+  <p>Four levels, and four times to reach them. The note goes to L1, to L2 and then to L3, where it stays until you let go. Long times are really long: at 99 a full way takes minutes. In the drawing, L1 is 99 and L4 is 0.</p>
+  <div class="toy" data-toy="envelope"></div>
+  <table class="range">
+    <tr><th>OUT LVL</th><td>0 to 99</td><td>The level of the operator. Eight steps less is half as strong.</td></tr>
+    <tr><th>HOLD</th><td>0 to 99</td><td>Waits this long before the envelope starts.</td></tr>
+    <tr><th>ATK T1</th><td>0 to 99</td><td>The time to L1.</td></tr>
+    <tr><th>DEC T2</th><td>0 to 99</td><td>The time to L2.</td></tr>
+    <tr><th>DEC T3</th><td>0 to 99</td><td>The time to L3.</td></tr>
+    <tr><th>REL T4</th><td>0 to 99</td><td>The time to L4, after the key.</td></tr>
+    <tr><th>LVL L1</th><td>0 to 99</td><td>The top of the attack.</td></tr>
+    <tr><th>LVL L2</th><td>0 to 99</td><td>The next level.</td></tr>
+    <tr><th>SUS L3</th><td>0 to 99</td><td>The level while you hold the key.</td></tr>
+    <tr><th>REL L4</th><td>0 to 99</td><td>Where it ends, and where the next note starts. Above 0 the note never ends by itself.</td></tr>
+    <tr><th>FEG INI</th><td>-50 to +50</td><td>The operator's pitch has an envelope too. This is where it starts.</td></tr>
+    <tr><th>FEG ATK</th><td>-50 to +50</td><td>Where it goes first. Then it comes back to its own pitch.</td></tr>
+    <tr><th>FEG AT</th><td>0 to 99</td><td>The time to get there.</td></tr>
+    <tr><th>FEG DT</th><td>0 to 99</td><td>The time to come back.</td></tr>
+  </table>
+  <h3>Keys, touch and LFO</h3>
+  <table class="range">
+    <tr><th>BRK PT</th><td>0 to 99</td><td>The key from which the next two count.</td></tr>
+    <tr><th>L DEPTH</th><td>0 to 99</td><td>How much the level changes below it.</td></tr>
+    <tr><th>R DEPTH</th><td>0 to 99</td><td>And above it. Whether it grows or falls is on <a href="#all-params">all params</a>.</td></tr>
+    <tr><th>AMP VEL</th><td>-7 to +8</td><td>How much harder playing makes it louder, or on a modulator brighter. Below zero, softer.</td></tr>
+    <tr><th>AMS</th><td>0 to 7</td><td>How much LFO 1 moves its level.</td></tr>
+    <tr><th>PMS</th><td>0 to 7</td><td>How much LFO 1 moves its pitch.</td></tr>
+  </table>
+</section>
+
+<section id="formant">
+  <h2><i>6</i>formant</h2>
+  <p class="lead">The half of the voice that speaks: eight operators made of noise, and sequences that move all sixteen.</p>
+  <h3 id="sequence">Formant sequences</h3>
+  <p>An fseq is a recording of how eight formants move, in up to 512 steps. Spoken words, a beat, a breath. Load one from the <b>EPROM FSEQ</b> bank or a <code>.syx</code> file, and choose the part that plays it under <b>FSEQ PART</b>. It moves only the operators that are switched on under <b>FSEQ SWITCHES</b> on <a href="#all-params">all params</a>.</p>
+  <div class="toy" data-toy="sequence"></div>
+  <table class="range">
+    <tr><th>FSEQ #</th><td>0 to 89</td><td>Which of the sequences in the EPROM.</td></tr>
+    <tr><th>SPEED %</th><td>10 to 5000</td><td>1000 is the speed it was made at, 500 is half. Below 100 an FS1R follows MIDI clock, which a plugin doesn't get, so the sequence stands still.</td></tr>
+    <tr><th>START</th><td>0 to 511</td><td>The step it starts at. In <b>LOOP</b> it jumps into the loop if that is elsewhere.</td></tr>
+    <tr><th>LOOP ST</th><td>0 to 511</td><td>Where the loop begins.</td></tr>
+    <tr><th>LOOP EN</th><td>0 to 511</td><td>Where it ends. Put it before <b>LOOP ST</b> and the sequence runs backwards.</td></tr>
+    <tr><th>DELAY</th><td>0 to 99</td><td>Waits after the key before it starts to run.</td></tr>
+  </table>
+  <table class="keys">
+    <tr><th>ONE-SHOT</th><td>Goes round the loop in one direction while you hold a key. When you let go it runs on to the end and stops.</td></tr>
+    <tr><th>LOOP</th><td>Goes back and forth between the two points, also after the key.</td></tr>
+    <tr><th>FSEQ</th><td>The sequence runs by itself.</td></tr>
+    <tr><th>SCRATCH</th><td>It doesn't. A controller set with <b>FSEQ SCRTCH</b> plays it by hand, like a record.</td></tr>
+    <tr><th>PITCH</th><td>The sequence brings its own melody along.</td></tr>
+    <tr><th>NON-PITCH</th><td>Only your keys make the pitch.</td></tr>
+    <tr><th>KEY TRIG</th><td>Every note starts it anew. Off: only the first, while others are held.</td></tr>
+  </table>
+  <h3 id="breath">Unvoiced operators</h3>
+  <p>Each makes a band of noise. Together they are breath, wind, consonants, the hit of a drum. <b>U1</b> to <b>U8</b> chooses one.</p>
+  <table class="keys">
+    <tr><th><b>RATIO</b></th><td>A pitch of its own, from <b>COARSE</b> and <b>FINE</b>. It doesn't follow the keys.</td></tr>
+    <tr><th><b>FUND</b></th><td>The pitch of the note.</td></tr>
+    <tr><th><b>FORMANT</b></th><td>The pitch of the voiced operator with the same number, if that is a formant.</td></tr>
+  </table>
+  <table class="range">
+    <tr><th>COARSE</th><td>0 to 31</td><td>Where the noise is. Each step is an octave: 11 is 14 Hz, 16 is 440 Hz. 21, at 14 kHz, is where an FS1R stops.</td></tr>
+    <tr><th>FINE</th><td>0 to 127</td><td>The steps within the octave.</td></tr>
+    <tr><th>TRANS</th><td>-24 to +24</td><td>Moves it in semitones.</td></tr>
+    <tr><th>BAND W</th><td>0 to 99</td><td>How wide the band is. At 0 it is nearly a tone, high up it is wind.</td></tr>
+    <tr><th>SKIRT</th><td>0 to 7</td><td>How far the noise reaches beyond the band.</td></tr>
+    <tr><th>RESO</th><td>0 to 7</td><td>Brings out the middle of it.</td></tr>
+    <tr><th>LEVEL</th><td>0 to 99</td><td>How loud it is.</td></tr>
+    <tr><th>ATK T1</th><td>0 to 99</td><td>The time of its attack.</td></tr>
+    <tr><th>DEC T2</th><td>0 to 99</td><td>The time of its first decay.</td></tr>
+    <tr><th>REL T4</th><td>0 to 99</td><td>The time of its release. The envelope works as that of <a href="#envelope">the others</a>.</td></tr>
+  </table>
+</section>
+
+<section id="filter">
+  <h2><i>7</i>filter</h2>
+  <p class="lead">One filter for each part, with an envelope and two LFOs. It is off until you switch it on.</p>
+  <p><b>VOICE FILTER</b>, or <b>FILTER ON</b> on <a href="#parts">parts</a>, puts it in the way of the sound. Then there are six types:</p>
+  <div class="toy" data-toy="filter"></div>
+  <table class="keys">
+    <tr><th><b>LPF 24</b><br><b>LPF 18</b><br><b>LPF 12</b></th><td>Let the low through, and take the high away steeply, less so, and softly.</td></tr>
+    <tr><th><b>HPF</b></th><td>Lets the high through.</td></tr>
+    <tr><th><b>BPF</b></th><td>Lets through what is around the cutoff.</td></tr>
+    <tr><th><b>NOTCH</b></th><td>Takes just that away.</td></tr>
+  </table>
+  <table class="range">
+    <tr><th>CUTOFF</th><td>0 to 127</td><td>Where the filter starts to work.</td></tr>
+    <tr><th>RESO</th><td>0 to 116</td><td>How much it stresses that place.</td></tr>
+    <tr><th>IN GAIN</th><td>-12dB to +12dB</td><td>How loud the sound goes in.</td></tr>
+    <tr><th>FEG DPT</th><td>-64 to +63</td><td>How far the envelope moves the cutoff, and below zero the other way.</td></tr>
+    <tr><th>KBD DPT</th><td>-64 to +63</td><td>How much the cutoff follows the keys.</td></tr>
+    <tr><th>RES VEL</th><td>-7 to +7</td><td>How much harder playing adds resonance.</td></tr>
+    <tr><th>FEG T1</th><td>0 to 99</td><td>The time to L1.</td></tr>
+    <tr><th>FEG T2</th><td>0 to 99</td><td>The time to L2.</td></tr>
+    <tr><th>FEG T3</th><td>0 to 99</td><td>The time to L3, where it stays.</td></tr>
+    <tr><th>FEG T4</th><td>0 to 99</td><td>The time of the release.</td></tr>
+    <tr><th>FEG L1</th><td>-50 to +50</td><td>The top of the attack.</td></tr>
+    <tr><th>FEG L3</th><td>-50 to +50</td><td>The level while you hold the key. L2 and L4 are on <a href="#all-params">all params</a>.</td></tr>
+  </table>
+  <h3 id="lfos">LFOs</h3>
+  <p>The waves are <b>TRI</b>, <b>SAW DN</b>, <b>SAW UP</b>, <b>SQUARE</b>, <b>SINE</b>, and <b>S&amp;H</b>, which jumps at random. <b>SYNC</b> starts them anew with each note. LFO 2 moves only the filter, and the four buttons say where in its wave it starts.</p>
+  <table class="range">
+    <tr><th>SPEED</th><td>0 to 99</td><td>The speed of LFO 1.</td></tr>
+    <tr><th>DELAY</th><td>0 to 99</td><td>How long it waits, for vibrato that comes in late.</td></tr>
+    <tr><th>PMD</th><td>0 to 99</td><td>How much it moves the pitch: vibrato. <b>PMS</b> on <a href="#ops">ops</a> says how much each operator takes part.</td></tr>
+    <tr><th>AMD</th><td>0 to 99</td><td>How much it moves the level, by <b>AMS</b>: tremolo, or on a modulator a wah.</td></tr>
+    <tr><th>FMD</th><td>0 to 99</td><td>How much it moves the frequency of formants, fixed operators and noise, if the operator's <b>Freq Mod Sense</b> on <a href="#all-params">all params</a> lets it.</td></tr>
+    <tr><th>FLT DPT</th><td>0 to 99</td><td>How much it moves the cutoff. Both LFOs have this knob.</td></tr>
+    <tr><th>LFO2 SPD</th><td>0 to 127</td><td>The speed of LFO 2.</td></tr>
+    <tr><th>VOICE TR</th><td>-24 to +24</td><td>Moves the whole voice in semitones.</td></tr>
+  </table>
+  <h3>Pitch envelope</h3>
+  <p>It moves the whole voice. The buttons from <b>±8 OCT</b> to <b>±0.5 OCT</b> set how far 50 is.</p>
+  <table class="range">
+    <tr><th>PEG L0</th><td>-50 to +50</td><td>Where the pitch starts.</td></tr>
+    <tr><th>PEG L1</th><td>-50 to +50</td><td>Where it goes first.</td></tr>
+    <tr><th>PEG L4</th><td>-50 to +50</td><td>Where it goes when you let go.</td></tr>
+    <tr><th>PEG T1</th><td>0 to 99</td><td>The time to L1.</td></tr>
+    <tr><th>PEG T2</th><td>0 to 99</td><td>The time to the next level, L2, which is on <a href="#all-params">all params</a>.</td></tr>
+    <tr><th>PEG T4</th><td>0 to 99</td><td>The time of the release.</td></tr>
+  </table>
+</section>
+
+<section id="fx">
+  <h2><i>8</i>fx</h2>
+  <p class="lead">Three effects and an equalizer, for all parts together.</p>
+  <p>Parts go into the insertion effect as a whole, and into the variation and the reverb as far as their sends say. Under each effect are its own settings, and they change with the type. <b>NO EFFECT</b> and <b>THRU</b> have none.</p>
+  <table class="keys">
+    <tr><th>REVERB</th><td>17 types: halls, rooms, plates, and some delays.</td></tr>
+    <tr><th>VARIATION</th><td>29 types: chorus, flanger, echo, distortion and more.</td></tr>
+    <tr><th>INSERTION</th><td>41 types, and the only one that a part can go through whole.</td></tr>
+  </table>
+  <table class="range">
+    <tr><th>RETURN</th><td>0 to 127</td><td>How much of the reverb or the variation comes back.</td></tr>
+    <tr><th>LEVEL</th><td>0 to 127</td><td>How loud the insertion effect is.</td></tr>
+    <tr><th>PAN</th><td>-63 to +63</td><td>Where each effect sits.</td></tr>
+    <tr><th>TO REV</th><td>0 to 127</td><td>How much of it goes on into the reverb.</td></tr>
+    <tr><th>TO VAR</th><td>0 to 127</td><td>How much of the insertion effect goes on into the variation.</td></tr>
+  </table>
+  <h3>Equalizer</h3>
+  <p>Three bands at the end, drawn as you turn them. <b>LOW</b> and <b>HIGH</b> are a <b>SHELF</b>, which moves everything beyond the frequency, or a <b>PEAK</b> around it.</p>
+  <table class="range">
+    <tr><th>LO GAIN</th><td>-12dB to +12dB</td><td>How much the low band adds or takes.</td></tr>
+    <tr><th>LO FREQ</th><td>32Hz to 2.0kHz</td><td>Where it is.</td></tr>
+    <tr><th>LO Q</th><td>0.1 to 12.0</td><td>How narrow it is, as a peak.</td></tr>
+    <tr><th>MID GN</th><td>-12dB to +12dB</td><td>The same for the middle.</td></tr>
+    <tr><th>MID FRQ</th><td>101Hz to 10.2kHz</td><td>Where it is.</td></tr>
+    <tr><th>MID Q</th><td>0.1 to 12.0</td><td>How narrow it is.</td></tr>
+    <tr><th>HI GAIN</th><td>-12dB to +12dB</td><td>The same for the high band.</td></tr>
+    <tr><th>HI FREQ</th><td>508Hz to 16.3kHz</td><td>Where it is.</td></tr>
+    <tr><th>HI Q</th><td>0.1 to 12.0</td><td>How narrow it is, as a peak.</td></tr>
+  </table>
+</section>
+
+<section id="xmod">
+  <h2><i>9</i>xmod</h2>
+  <p class="lead">All Zerosize synths on your computer see each other. Let something in one move something in another, also on another track.</p>
+  <ol class="steps">
+    <li>Open <b>XMOD</b>. Rows are where it comes from, columns where it goes.</li>
+    <li>Click the cell where the two meet.</li>
+    <li>Press <b>+ ROUTE</b>, and choose a source and a destination.</li>
+    <li>Set <b>DEPTH</b> and <b>CURVE</b>. <b>INV</b> turns it over.</li>
+    <li><b>MUTE ALL ROUTES</b> lets you hear it without.</li>
+  </ol>
+  <h3>Good to know</h3>
+  <p>eight-rs sends its parts, operators, envelopes, LFOs and its formant sequence. Nearly everything in it that is an amount can be moved, and the parameters of a voice or an operator move in all four parts at once. <b>MACRO 1</b> to <b>MACRO 4</b>, which your DAW can automate, are sources for every synth.</p>
+  <p>While a route moves eight-rs it is a little late, by a buffer of your DAW and 4 ms. Your DAW makes up for that when the song plays, but you feel it when you play live. Synths that move each other in a circle stay about a buffer late.</p>
+  <p>Your project keeps the routes. Logic Pro and GarageBand may need the plugin loaded anew after the first route or after the last one is gone.</p>
+</section>
+
+<section id="all-params">
+  <h2><i>10</i>all params</h2>
+  <p class="lead">Every parameter of the FS1R by name, 520 of them, also those that no other page has.</p>
+  <p>They are in eight groups: system, performance, controllers, effects, part, voice, voiced and unvoiced operators. Type in <b>FIND</b> to search them all. What you changed is orange.</p>
+  <table class="keys">
+    <tr><th>Drag</th><td>Change a value. With Shift, finely.</td></tr>
+    <tr><th>Click</th><td>Switch one that has only two values.</td></tr>
+    <tr><th>Double-click</th><td>Type a value.</td></tr>
+    <tr><th>Alt-click</th><td>Back to the patch as you loaded it.</td></tr>
+  </table>
+  <h3>Worth a look</h3>
+  <table class="keys">
+    <tr><th>FORMANT CONTROL<br>FM CONTROL</th><td>In a voice: what <b>FORMANT</b> and <b>FM DEPTH</b> on <b>HOME</b> move. Five things each.</td></tr>
+    <tr><th>FSEQ SWITCHES</th><td>In a voice: which operators the formant sequence plays.</td></tr>
+    <tr><th>Velocity Low<br>Velocity High</th><td>In a part: how hard you must play to hear it. Two parts, and a loud note has another sound.</td></tr>
+    <tr><th>Receive Channel</th><td>In a part: its MIDI channel. <b>Pfm</b> is the main one.</td></tr>
+    <tr><th>Master Tune</th><td>In the system: the tuning of everything.</td></tr>
+  </table>
+</section>
+
+<section id="analyzer">
+  <h2><i>11</i>analyzer</h2>
+  <p class="lead">What comes out, as you hear it.</p>
+  <table class="keys">
+    <tr><th>SPECTRUM</th><td><b>1/3-OCT</b> in 31 bands, or <b>FFT</b> in fine detail. <b>IN</b> chooses left, right or both.</td></tr>
+    <tr><th>LIVE</th><td>Click to hold the picture.</td></tr>
+    <tr><th>RESET PEAKS</th><td>Forgets how high the bands have been.</td></tr>
+    <tr><th>OSCILLOSCOPE</th><td>The wave. <b>RISE</b> and <b>FALL</b> choose which slope it starts on.</td></tr>
+    <tr><th>PHASE</th><td>A line that stands up is mono, a ball is wide. If <b>CORR</b> goes below zero, parts of the sound vanish in mono.</td></tr>
+  </table>
+</section>
+
+<section id="setup">
+  <h2><i>12</i>setup</h2>
+  <table class="keys">
+    <tr><th>CHOOSE EPROM / .ZIP</th><td>Loads the <a href="#eprom">EPROM</a>. <b>RELOAD</b> reads it again.</td></tr>
+    <tr><th>IMPORT .SYX<br>EXPORT .SYX</th><td>The same as on <a href="#programs">programs</a>.</td></tr>
+    <tr><th>POLYPHONY</th><td>32, 64, 96 or 128 voices. The FS1R has 32.</td></tr>
+    <tr><th>QUALITY / SPEED</th><td><b>FULL</b> is the engine as measured against an FS1R. The other three are lighter on the computer and a little less exact.</td></tr>
+    <tr><th>32 FILTER VOICES</th><td>On, a part with its filter on plays 32 notes. Off, 16, as on the FS1R.</td></tr>
+    <tr><th>14-BIT BEND</th><td>On, the bend wheel moves smoothly. Off, in 128 steps, as on the FS1R.</td></tr>
+    <tr><th>CUTOFF GLIDE</th><td>On, a turned cutoff glides. Off, it steps, as on the FS1R.</td></tr>
+    <tr><th>DAC EMULATION</th><td>Adds the FS1R's converter and the analog filters behind it. The treble gets slightly softer: 0.4 dB at 10 kHz, 1.8 dB at 20 kHz. <a href="https://github.com/zerosize-audio/eight-rs/blob/main/docs/DAC.md">What is modelled</a>.</td></tr>
+    <tr><th>3D HARDWARE CAD</th><td>The rack behind the pages, on or off.</td></tr>
+    <tr><th>WINDOW SCALE</th><td>60 to 125 %. Or drag the lower right corner, from 50 to 160 %.</td></tr>
+  </table>
+</section>
+
+<section id="shortcuts">
+  <h2><i>13</i>shortcuts</h2>
+  <table class="keys">
+    <tr><th>Drag</th><td>Up or down turns a knob. With Shift, finely.</td></tr>
+    <tr><th>Wheel</th><td>One step at a time, over a knob or a list.</td></tr>
+    <tr><th>Double-click</th><td>On a knob: type a value. Numbers, notes such as <code>C4</code> and names such as <code>HPF</code> all work. On the corner of the window: the usual size.</td></tr>
+    <tr><th>Alt-click</th><td>On a knob: back to the patch as you loaded it. Option on a Mac.</td></tr>
+    <tr><th>Right-click</th><td>On a list: the same.</td></tr>
+    <tr><th>Drop a file</th><td><code>.syx</code> imports it, <code>.bin</code>, <code>.rom</code> and <code>.zip</code> load an EPROM.</td></tr>
+  </table>
+</section>
+
+<section id="help">
+  <h2><i>14</i>if it is silent</h2>
+  <table class="keys">
+    <tr><th>No sound</th><td>Press <b>AUDITION</b>. If that sounds, the notes don't arrive: look at the track, and at the channel of the part. If not, go to <a href="#parts">parts</a>. Is <b>PART ACTIVE</b> on? <b>VOLUME</b> up? Is the key between <b>NOTE LO</b> and <b>NOTE HI</b>?</td></tr>
+    <tr><th>Still nothing</th><td>Look at <b>OUT LVL</b> of the carriers on <a href="#ops">ops</a>, and at <b>V/U BAL</b>. With the filter on, open <b>CUTOFF</b>. Or press <b>INIT</b> and start from there.</td></tr>
+    <tr><th>Only effects, or none</th><td><b>DRY LVL</b> is the sound without them, <b>REV SEND</b> and <b>VAR SEND</b> go into them. <b>FX RACK</b> at the top has to be on.</td></tr>
+    <tr><th>A note won't end</th><td>Press <b>PANIC</b>. If it comes back, an operator has <b>REL L4</b> above 0, or a very long <b>REL T4</b>.</td></tr>
+    <tr><th>A knob does nothing</th><td><b>KNOB 1</b> to <b>KNOB 4</b> need a <a href="#controllers">controller set</a>, <b>CUTOFF</b> and <b>RESO</b> a filter that is on.</td></tr>
+    <tr><th>The sequence stands still</th><td>Is a part chosen under <b>FSEQ PART</b>? Is <b>SPEED %</b> 100 or more, and the switch on <b>FSEQ</b>? Are the operators switched on under <b>FSEQ SWITCHES</b>?</td></tr>
+    <tr><th>A voice is missing</th><td>A performance from a file can use voices that aren't in it. Load the EPROM for the factory ones.</td></tr>
+    <tr><th>It crackles</th><td>Choose a faster <b>QUALITY / SPEED</b> or a lower <b>POLYPHONY</b> on <a href="#setup">setup</a>.</td></tr>
+    <tr><th>macOS won't load it</th><td>Clear the download mark. This is for VST3; <code>INSTALL.txt</code> in the zip has the other formats.</td></tr>
+  </table>
+<pre>xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/eight-rs.vst3</pre>
+  <p>Something else? <a href="https://github.com/zerosize-audio/eight-rs/issues">Tell us</a>, and say which system, DAW and format you use. Please don't attach the EPROM.</p>
+</section>
+
+<footer>
+  eight-rs by Zerosize Audio. The sound comes from <a href="https://github.com/musicastudio/FSVR">FSVR</a> by Musica Studio and others.<br>
+  An independent project, not affiliated with or endorsed by Yamaha. Yamaha and FS1R are trademarks of Yamaha Corporation.<br>
+  <a href="https://github.com/zerosize-audio/eight-rs">source</a> · <a href="https://github.com/zerosize-audio/eight-rs/blob/main/NOTICE.md">licenses</a> · <a href="https://github.com/zerosize-audio/eight-rs/blob/main/CHANGELOG.md">changes</a>
+</footer>
+</main>
+</div>
+</body>
+</html>

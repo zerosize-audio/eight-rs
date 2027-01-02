@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- A [user guide](https://zerosize-audio.github.io/eight-rs/) that explains every page and knob, with drawings you can play with. The **?** in the header opens it at the part about the page you are on.
+
 ## [0.1.5] - 2027-01-02
 
 ### Added

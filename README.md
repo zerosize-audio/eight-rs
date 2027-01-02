@@ -8,6 +8,8 @@ The sound comes from [FSVR](https://github.com/musicastudio/FSVR), an open-sourc
 
 It plays right away with eight Init patches of its own. Load a dump of the FS1R's EPROM and the factory library appears too.
 
+The [user guide](https://zerosize-audio.github.io/eight-rs/) explains every page and knob, with drawings you can play with. The **?** in the plugin's header opens it at the part about the page you are on. It is `docs/index.html`, and a test keeps its tables in step with the editor.
+
 ## Install
 
 The easiest way is the [Zerosize Audio manager](https://github.com/zerosize-audio/manager), which installs and updates eight-rs on macOS, Windows and Linux:

@@ -18,6 +18,22 @@ pub struct Window {
     pub gui: SnapshotGui,
 }
 
+/// A knob on the page: its name without spaces, and its ring.
+#[allow(dead_code, reason = "not every test turns knobs")]
+pub struct Knob {
+    pub label: String,
+    pub center: Pos2,
+    radius: f32,
+}
+
+impl Knob {
+    /// What stands in the ring.
+    fn value(&self, output: &FullOutput) -> String {
+        let inside = Rect::from_center_size(self.center, vec2(1.8, 0.8) * self.radius);
+        read_in(&glyphs(output), inside)
+    }
+}
+
 impl Window {
     pub fn new(shared: Arc<Shared>, page: Page) -> Self {
         let ctx = Context::default();
@@ -55,6 +71,75 @@ impl Window {
         }
     }
 
+    /// Clicks, and says which link that opens.
+    #[allow(dead_code, reason = "not every test opens links")]
+    pub fn click_for_url(&mut self, pos: Pos2) -> Option<String> {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.frame(vec![button(true)]);
+        let output = self.frame(vec![button(false)]);
+        output
+            .platform_output
+            .commands
+            .into_iter()
+            .find_map(|command| match command {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url),
+                _ => None,
+            })
+    }
+
+    /// Drags the knob, down for a positive `by`, and says what it shows at the end. A knob of the
+    /// host's shows that only while it is held: there is no host here to keep it.
+    #[allow(dead_code, reason = "not every test turns knobs")]
+    pub fn turn(&mut self, knob: &Knob, by: f32) -> String {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let from = knob.center;
+        let to = from + vec2(0.0, by);
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.frame(vec![button(from, true)]);
+        self.frame(vec![Event::PointerMoved(from.lerp(to, 0.5))]);
+        let output = self.frame(vec![Event::PointerMoved(to)]);
+        self.frame(vec![button(to, false)]);
+        knob.value(&output)
+    }
+
+    /// The knobs that show their value inside their ring.
+    #[allow(dead_code, reason = "not every test turns knobs")]
+    pub fn knobs(&mut self) -> Vec<Knob> {
+        let output = self.frame(vec![]);
+        let glyphs = glyphs(&output);
+        let mut knobs: Vec<Knob> = Vec::new();
+        for (center, radius) in rings(&output) {
+            if knobs.iter().any(|knob| knob.center == center) {
+                continue;
+            }
+            // The name is the line right below the ring.
+            let below = Rect::from_min_max(
+                center + vec2(-52.0, radius),
+                center + vec2(52.0, radius + 26.0),
+            );
+            let knob = Knob {
+                label: read_in(&glyphs, below),
+                center,
+                radius,
+            };
+            if !knob.value(&output).is_empty() {
+                knobs.push(knob);
+            }
+        }
+        knobs
+    }
+
     #[allow(dead_code, reason = "not every test looks for a text")]
     pub fn shows(&mut self, text: &str) -> bool {
         self.places(text).next().is_some()
@@ -65,6 +150,14 @@ impl Window {
     pub fn place_of_last(&mut self, text: &str) -> Pos2 {
         self.places(text)
             .last()
+            .unwrap_or_else(|| panic!("no {text} on the page"))
+    }
+
+    /// Where the text stands that is painted first.
+    #[allow(dead_code, reason = "not every test looks for a text")]
+    pub fn place_of_first(&mut self, text: &str) -> Pos2 {
+        self.places(text)
+            .next()
             .unwrap_or_else(|| panic!("no {text} on the page"))
     }
 
@@ -113,6 +206,33 @@ impl Window {
             .collect();
         (read(&row), row[0].1.center())
     }
+}
+
+fn read_in(glyphs: &[(String, Rect)], area: Rect) -> String {
+    let inside = |(_, rect): &&(String, Rect)| area.contains(rect.center());
+    glyphs
+        .iter()
+        .filter(inside)
+        .map(|(c, _)| c.as_str())
+        .collect()
+}
+
+/// The circles as large as a knob.
+fn rings(output: &FullOutput) -> Vec<(Pos2, f32)> {
+    fn collect(shape: &Shape, out: &mut Vec<(Pos2, f32)>) {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+            Shape::Circle(circle) if circle.radius > 20.0 => {
+                out.push((circle.center, circle.radius));
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    for clipped in &output.shapes {
+        collect(&clipped.shape, &mut out);
+    }
+    out
 }
 
 /// The page's letters with their places, whether a text is painted whole or letter by letter.
