@@ -7,10 +7,10 @@
 use std::fmt::Write as _;
 use std::sync::atomic::Ordering;
 
+use egui::{Pos2, Rect, ScrollArea, Ui, vec2};
 use eight_core::Fs1rState;
 use eight_core::patch_file::FileEntry;
 use eight_core::sysex::CATEGORIES;
-use nih_plug_egui::egui::{Pos2, Rect, ScrollArea, Ui, vec2};
 use zerosize_ui::{Button, Columns, Field, Label, Segment, TableRow, note, rule, table_header};
 
 use super::{EditorUi, at};

@@ -7,43 +7,46 @@
 //! `xmod`, `all params`, `analyzer`, `setup`) with both the Sculta Yamaha FS1R 3D CAD wireframe (`bg3d.rs`) AND
 //! live FSVR audio driving `ANALYZER`, `OPS` waveform/meters, and `FX` EQ response!
 //!
+//! It draws without a window: through CGL on macOS, and through EGL on Linux, where Mesa's software
+//! renderer is enough.
+//!
 //! Usage:
 //!   cargo run --release -p eight-plugin --example screenshots -- screenshots
 
-#[cfg(target_os = "macos")]
-use std::ffi::{CString, c_char, c_int, c_void};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::fs::File;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::io::BufWriter;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::sync::Arc;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use egui::{self, ClippedPrimitive, Pos2, RawInput, Rect, vec2};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use egui_glow::{self, glow, glow::HasContext as _};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use eight_core::Fs1rState;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use eight_plugin::editor::Page;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use eight_plugin::editor::snapshot::SnapshotGui;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use eight_plugin::engine::{Engine, Shared};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use eight_plugin::params::{EDITOR_SIZE, EightParams, fs1r_skin};
-#[cfg(target_os = "macos")]
-use nih_plug_egui::egui::{self, ClippedPrimitive, Pos2, RawInput, Rect, vec2};
-#[cfg(target_os = "macos")]
-use nih_plug_egui::egui_glow::{self, glow, glow::HasContext as _};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use zerosize_ui::Skin;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const NATIVE_PPP: f32 = 1.5; // 1920 x 1440 crisp hi-DPI output
 
 #[cfg(target_os = "macos")]
-mod cgl {
-    use super::*;
+mod context {
+    use std::ffi::{CString, c_char, c_int, c_void};
+
+    use super::glow;
 
     type CGLPixelFormatObj = *mut c_void;
     type CGLContextObj = *mut c_void;
@@ -80,19 +83,12 @@ mod cgl {
         fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     }
 
-    pub struct OffscreenGl {
-        w: usize,
-        h: usize,
-        gl: Arc<glow::Context>,
-        painter: egui_glow::Painter,
-        fbo: glow::Framebuffer,
-        color_tex: glow::Texture,
-        depth_rbo: glow::Renderbuffer,
-        cgl_ctx: CGLContextObj,
-    }
+    /// The current context, until it is dropped.
+    pub struct Context(CGLContextObj);
 
-    impl OffscreenGl {
-        pub fn new(w: usize, h: usize) -> Self {
+    impl Context {
+        /// Makes an OpenGL 3.2 core context, as the plugin's window has.
+        pub fn new() -> (Self, glow::Context) {
             let attribs = [
                 K_CGL_PFA_OPENGL_PROFILE,
                 K_CGL_OGLP_VERSION_3_2_CORE,
@@ -134,12 +130,137 @@ mod cgl {
             let handle = unsafe { dlopen(gl_lib_path.as_ptr(), 1) };
             assert!(!handle.is_null(), "dlopen OpenGL.framework failed");
 
-            let gl = Arc::new(unsafe {
+            let gl = unsafe {
                 glow::Context::from_loader_function(|name| {
                     let c = CString::new(name).unwrap();
                     dlsym(handle, c.as_ptr()).cast_const()
                 })
-            });
+            };
+            (Self(cgl_ctx), gl)
+        }
+    }
+
+    impl Drop for Context {
+        fn drop(&mut self) {
+            unsafe {
+                CGLSetCurrentContext(std::ptr::null_mut());
+                CGLDestroyContext(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod context {
+    use khronos_egl as egl;
+
+    use super::glow;
+
+    /// `EGL_PLATFORM_SURFACELESS_MESA`: a display without a window system.
+    const SURFACELESS: egl::Enum = 0x31DD;
+
+    /// The current context, until it is dropped.
+    pub struct Context {
+        egl: egl::DynamicInstance<egl::EGL1_5>,
+        display: egl::Display,
+        surface: egl::Surface,
+        current: egl::Context,
+    }
+
+    impl Context {
+        /// Makes an OpenGL 3.2 core context, as the plugin's window has.
+        pub fn new() -> (Self, glow::Context) {
+            // SAFETY: the system's own library.
+            let egl = unsafe { egl::DynamicInstance::<egl::EGL1_5>::load_required() }
+                .expect("libEGL 1.5");
+            // SAFETY: this platform takes no native display.
+            let display = unsafe {
+                egl.get_platform_display(SURFACELESS, egl::DEFAULT_DISPLAY, &[egl::ATTRIB_NONE])
+            }
+            .expect("Mesa's surfaceless EGL display");
+            egl.initialize(display).expect("EGL initialised");
+            let wanted = [
+                [egl::SURFACE_TYPE, egl::PBUFFER_BIT],
+                [egl::RENDERABLE_TYPE, egl::OPENGL_BIT],
+                [egl::RED_SIZE, 8],
+                [egl::GREEN_SIZE, 8],
+                [egl::BLUE_SIZE, 8],
+                [egl::ALPHA_SIZE, 8],
+            ];
+            let config = egl
+                .choose_first_config(display, &[wanted.as_flattened(), &[egl::NONE]].concat())
+                .expect("EGL configurations")
+                .expect("a fitting EGL configuration");
+            // The pages are drawn into a framebuffer of their own.
+            let surface = egl
+                .create_pbuffer_surface(
+                    display,
+                    config,
+                    &[egl::WIDTH, 1, egl::HEIGHT, 1, egl::NONE],
+                )
+                .expect("an EGL surface");
+            egl.bind_api(egl::OPENGL_API).expect("desktop OpenGL");
+            let version = [
+                egl::CONTEXT_MAJOR_VERSION,
+                3,
+                egl::CONTEXT_MINOR_VERSION,
+                2,
+                egl::CONTEXT_OPENGL_PROFILE_MASK,
+                egl::CONTEXT_OPENGL_CORE_PROFILE_BIT,
+                egl::NONE,
+            ];
+            let context = egl
+                .create_context(display, config, None, &version)
+                .expect("an OpenGL 3.2 core context");
+            egl.make_current(display, Some(surface), Some(surface), Some(context))
+                .expect("the context is current");
+            // SAFETY: the context is current.
+            let gl = unsafe {
+                glow::Context::from_loader_function(|name| {
+                    egl.get_proc_address(name)
+                        .map_or(std::ptr::null(), |f| f as *const _)
+                })
+            };
+            let this = Self {
+                egl,
+                display,
+                surface,
+                current: context,
+            };
+            (this, gl)
+        }
+    }
+
+    impl Drop for Context {
+        fn drop(&mut self) {
+            let _ = self.egl.make_current(self.display, None, None, None);
+            let _ = self.egl.destroy_context(self.display, self.current);
+            let _ = self.egl.destroy_surface(self.display, self.surface);
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod offscreen {
+    use super::*;
+
+    pub struct OffscreenGl {
+        w: usize,
+        h: usize,
+        gl: Arc<glow::Context>,
+        painter: egui_glow::Painter,
+        fbo: glow::Framebuffer,
+        color_tex: glow::Texture,
+        depth_rbo: glow::Renderbuffer,
+        /// Last, so that it outlives what it holds.
+        _context: super::context::Context,
+    }
+
+    impl OffscreenGl {
+        pub fn new(w: usize, h: usize) -> Self {
+            let (context, gl) = super::context::Context::new();
+            #[allow(clippy::arc_with_non_send_sync)]
+            let gl = Arc::new(gl);
 
             let (fbo, color_tex, depth_rbo) = unsafe {
                 let fbo = gl.create_framebuffer().expect("create_framebuffer");
@@ -211,7 +332,7 @@ mod cgl {
                 fbo,
                 color_tex,
                 depth_rbo,
-                cgl_ctx,
+                _context: context,
             }
         }
 
@@ -281,14 +402,12 @@ mod cgl {
                 self.gl.delete_framebuffer(self.fbo);
                 self.gl.delete_texture(self.color_tex);
                 self.gl.delete_renderbuffer(self.depth_rbo);
-                CGLSetCurrentContext(std::ptr::null_mut());
-                CGLDestroyContext(self.cgl_ctx);
             }
         }
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn save_png(path: &Path, w: u32, h: u32, rgba: &[u8]) {
     let file = File::create(path).expect("create png");
     let mut enc = png::Encoder::new(BufWriter::new(file), w, h);
@@ -298,9 +417,9 @@ fn save_png(path: &Path, w: u32, h: u32, rgba: &[u8]) {
     writer.write_image_data(rgba).expect("png write");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn capture_page(
-    gl: &mut cgl::OffscreenGl,
+    gl: &mut offscreen::OffscreenGl,
     ctx: &egui::Context,
     snap: &mut SnapshotGui,
     out_dir: &Path,
@@ -350,7 +469,51 @@ fn capture_page(
     println!("Saved {}", path.display());
 }
 
-#[cfg(target_os = "macos")]
+/// Gives the synth a neighbour, and routes between the two and within each.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn connect_to_another_synth(engine: &mut Engine, params: &EightParams) {
+    const BLOCK: usize = 512;
+    let studio = zerosize_xmod::Studio::loopback();
+    let other_params = EightParams::default();
+    let other_shared = Arc::new(Shared::new());
+    other_shared.push_state(&Fs1rState::init_template(1));
+    let mut other = Engine::new(other_shared);
+    other.set_sample_rate(48_000.0);
+    other.drain_commands();
+    engine.join(&params.xmod, || studio.clone(), BLOCK);
+    other.join(&other_params.xmod, || studio.clone(), BLOCK);
+    let panels = [&params.xmod, &other_params.xmod].map(|seat| seat.panel().expect("joined"));
+    let port = |synth: usize, port: &str| zerosize_xmod::Address {
+        instance: panels[synth].id(),
+        port: port.to_owned(),
+    };
+    panels[0].tick();
+    panels[1].tick();
+    for (from, to, depth) in [
+        ((0, "feg"), (0, "op.3.u.level"), 0.5),
+        ((0, "op.1.v"), (1, "part.1.cutoff"), 2.0),
+        ((1, "lfo1"), (0, "part.1.formant_shift"), 12.0),
+    ] {
+        panels[to.0]
+            .connect(port(from.0, from.1), port(to.0, to.1), depth)
+            .expect("both ports exist");
+    }
+    let (mut l, mut r) = (vec![0.0; BLOCK], vec![0.0; BLOCK]);
+    for synth in [&mut *engine, &mut other] {
+        synth.send_midi_direct(&[0x90, 57, 118]);
+    }
+    for _ in 0..64 {
+        for synth in [&mut *engine, &mut other] {
+            synth.process_block(&mut l, &mut r);
+        }
+        panels[0].tick();
+        panels[1].tick();
+    }
+    // The studio forgets a synth that is gone, and this one has to be in the picture.
+    std::mem::forget((other, other_params));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out_dir = args
@@ -361,7 +524,7 @@ fn main() {
 
     let w = (EDITOR_SIZE.0 as f32 * NATIVE_PPP) as usize;
     let h = (EDITOR_SIZE.1 as f32 * NATIVE_PPP) as usize;
-    let mut gl = cgl::OffscreenGl::new(w, h);
+    let mut gl = offscreen::OffscreenGl::new(w, h);
 
     let params = Arc::new(EightParams::default());
     let shared = Arc::new(Shared::new());
@@ -382,9 +545,6 @@ fn main() {
     for _ in 0..64 {
         engine.process_block(&mut l, &mut r);
     }
-
-    // A studio of its own for the XMOD page.
-    engine.join(&params.xmod, zerosize_xmod::Studio::loopback, 512);
 
     let ctx = egui::Context::default();
     zerosize_ui::install(&ctx, fs1r_skin());
@@ -410,10 +570,11 @@ fn main() {
         (Page::Formant, "05_formant.png"),
         (Page::Filter, "06_filter.png"),
         (Page::Fx, "07_fx.png"),
-        (Page::Xmod, "08_xmod.png"),
         (Page::AllParams, "09_all_params.png"),
         (Page::Analyzer, "10_analyzer.png"),
         (Page::Setup, "11_setup.png"),
+        // Last, because its routes change what the synth plays.
+        (Page::Xmod, "08_xmod.png"),
     ];
 
     if igfx_only {
@@ -438,6 +599,9 @@ fn main() {
 
     for (idx, (page, file)) in pages.iter().enumerate() {
         snap.set_page(*page);
+        if *page == Page::Xmod {
+            connect_to_another_synth(&mut engine, &params);
+        }
         if *page == Page::Analyzer {
             for _ in 0..10 {
                 snap.editor.analyzer.update_from_ring(&shared.analyzer);
@@ -459,7 +623,7 @@ fn main() {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
-    eprintln!("Offscreen CGL screenshot renderer is currently macOS-only.");
+    eprintln!("The screenshot renderer needs macOS (CGL) or Linux (EGL).");
 }

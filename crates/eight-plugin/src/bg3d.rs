@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nih_plug_egui::egui::{self, PaintCallback, Rect, Shape};
-use nih_plug_egui::egui_glow::{self, glow, glow::HasContext as _};
+use egui::{self, PaintCallback, Rect, Shape};
+use egui_glow::{self, glow, glow::HasContext as _};
 use zerosize_ui::{Backdrop, Skin};
 
 static FS1R_GLB: &[u8] = include_bytes!("../assets/eight_cad.glb");

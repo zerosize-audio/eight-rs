@@ -14,10 +14,10 @@ mod ports;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use egui::{Rect, Ui};
 use eight_core::{ENGINE_SAMPLE_RATE, FEED_FRAMES, FsvrDevice, Modulation};
-use nih_plug::params::persist::PersistentField;
-use nih_plug::prelude::{Transport, nih_log};
-use nih_plug_egui::egui::{Rect, Ui};
+use nice_plug::params::persist::PersistentField;
+use nice_plug::prelude::{Transport, nice_log};
 use zerosize_xmod::{
     Clock, DestInfo, Engine, Format, ModBlock, Modulate, Note, Panel, Ports, Share, SourceInfo,
     Studio, SynthInfo, Wait,
@@ -338,7 +338,7 @@ impl Seat {
         state.joined = None;
         let (engine, panel) = studio().join::<Patched>(&INFO, loaded.as_deref());
         if let Some(problem) = panel.problem() {
-            nih_log!("XMOD: {problem}");
+            nice_log!("XMOD: {problem}");
         }
         state.joined = Some((panel.clone(), Xmod::new(panel)));
         Some(Box::new(engine))

@@ -4,10 +4,10 @@
 //! `ALL PARAMS` tab: every parameter of the FS1R in one list, from the table in
 //! [`eight_core::fs1r_params`]. The other pages have the most used ones as knobs and graphs.
 
-use eight_core::fs1r_params::{PARAMS, Page, Param, Target, View};
-use nih_plug_egui::egui::{
+use egui::{
     Align2, CornerRadius, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
+use eight_core::fs1r_params::{PARAMS, Page, Param, Target, View};
 use zerosize_ui::text::{center_for_baseline, row_baseline, tracked_width};
 use zerosize_ui::{Field, Label, Segment, Skin, Type, entry, metrics, note, paint_tracked, rule};
 

@@ -5,13 +5,13 @@
 
 use std::sync::Arc;
 
+use egui::{
+    Context, Event, FullOutput, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, vec2,
+};
 use eight_plugin::editor::Page;
 use eight_plugin::editor::snapshot::SnapshotGui;
 use eight_plugin::engine::Shared;
 use eight_plugin::params::{EDITOR_SIZE, EightParams, fs1r_skin};
-use nih_plug_egui::egui::{
-    Context, Event, FullOutput, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, vec2,
-};
 
 pub struct Window {
     ctx: Context,

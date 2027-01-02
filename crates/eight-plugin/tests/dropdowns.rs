@@ -8,15 +8,15 @@ mod common;
 use std::sync::Arc;
 
 use common::Window;
+use egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2,
+    vec2,
+};
 use eight_core::sysex::{
     CTRL_DESTS, INSERTION_TYPES, LFO_WAVES, REVERB_TYPES, SPECTRAL_FORMS, VARIATION_TYPES,
 };
 use eight_plugin::editor::Page;
 use eight_plugin::engine::Shared;
-use nih_plug_egui::egui::{
-    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2,
-    vec2,
-};
 
 type Value = fn(&eight_core::Fs1rState) -> u8;
 

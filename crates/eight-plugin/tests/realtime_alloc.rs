@@ -4,7 +4,7 @@
 //! The audio thread's side of an edit must not allocate or free memory. This covers the Rust side:
 //! the engine's C++ has an allocator of its own.
 
-// Debug builds have nih-plug's own allocator, and there can be only one.
+// Debug builds have nice-plug's own allocator, and there can be only one.
 #![cfg(not(debug_assertions))]
 
 use std::alloc::{GlobalAlloc, Layout, System};

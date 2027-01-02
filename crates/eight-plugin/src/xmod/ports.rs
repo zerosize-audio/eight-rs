@@ -395,7 +395,7 @@ pub static SOURCES: LazyLock<Vec<SourcePort>> = LazyLock::new(|| {
 
 /// Every parameter that there is: the FS1R's, and the plugin's own.
 pub fn inventory() -> Vec<String> {
-    use nih_plug::prelude::Params;
+    use nice_plug::prelude::Params;
     let own = crate::params::EightParams::default().param_map();
     let patch = PARAMS.iter().flat_map(|p| {
         (0..copies(p.block))

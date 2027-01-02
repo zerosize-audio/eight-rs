@@ -8,10 +8,10 @@ mod common;
 
 use std::sync::Arc;
 
+use egui::{Event, Modifiers, PointerButton, Pos2};
 use eight_core::fs1r_params::{Param, Target};
 use eight_plugin::editor::Page;
 use eight_plugin::engine::{EngineCmd, Shared};
-use nih_plug_egui::egui::{Event, Modifiers, PointerButton, Pos2};
 
 use common::Window;
 

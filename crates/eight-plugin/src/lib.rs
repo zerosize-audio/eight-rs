@@ -5,10 +5,6 @@
 //! [FSVR](https://github.com/musicastudio/FSVR) synthesis core (GPLv3) and
 //! [`zerosize-ui`](https://github.com/zerosize-audio/ui).
 
-// `nih_export_vst3!` expands `vst3_com::vtable!`, which ends an expression in a semicolon. The macro
-// is in the vst3-sys dependency, so it can't be fixed here. The lint is newer than our minimum Rust.
-#![allow(unknown_lints, semicolon_in_expressions_from_non_local_macros)]
-
 pub mod bg3d;
 pub mod editor;
 pub mod engine;
@@ -22,13 +18,14 @@ pub mod xmod;
 
 use std::sync::Arc;
 
-use nih_plug::prelude::*;
-use nih_plug_egui::create_egui_editor;
+use nice_plug::midi::{Channel, Key};
+use nice_plug::prelude::*;
 use zerosize_xmod::{LateValue, Later, Studio, Wait};
 
 use crate::editor::EditorUi;
+use crate::editor::window::EditorWindow;
 use crate::engine::{Engine, Shared};
-use crate::params::{EightParams, fs1r_skin};
+use crate::params::EightParams;
 use crate::xmod::Moment;
 
 /// Where a patch load leaves the eight host knobs inside the engine.
@@ -114,28 +111,32 @@ impl EightPlugin {
 /// The MIDI bytes of a host event, and how many of the three are used.
 fn midi_message(event: &NoteEvent<()>) -> Option<([u8; 3], usize)> {
     let seven = |value: f32| (value * 127.0).round().clamp(0.0, 127.0) as u8;
+    // A host that names no channel means every one, and the synth's first is where it plays.
+    let status = |kind: u8, channel: Channel| kind | channel.number().unwrap_or(0) & 0x0F;
     Some(match *event {
         NoteEvent::NoteOn {
             channel,
-            note,
+            key: Key::Number(key),
             velocity,
             ..
         } => (
-            [0x90 | channel & 0x0F, note & 0x7F, seven(velocity).max(1)],
+            [status(0x90, channel), key & 0x7F, seven(velocity).max(1)],
             3,
         ),
         NoteEvent::NoteOff {
             channel,
-            note,
+            key: Key::Number(key),
             velocity,
             ..
-        } => ([0x80 | channel & 0x0F, note & 0x7F, seven(velocity)], 3),
+        } => ([status(0x80, channel), key & 0x7F, seven(velocity)], 3),
+        // No key means every key: all notes off.
+        NoteEvent::NoteOff { channel, .. } => ([status(0xB0, channel), 123, 0], 3),
         NoteEvent::PolyPressure {
             channel,
-            note,
+            key: Key::Number(key),
             pressure,
             ..
-        } => ([0xA0 | channel & 0x0F, note & 0x7F, seven(pressure)], 3),
+        } => ([status(0xA0, channel), key & 0x7F, seven(pressure)], 3),
         NoteEvent::MidiChannelPressure {
             channel, pressure, ..
         } => ([0xD0 | channel & 0x0F, seven(pressure), 0], 2),
@@ -175,35 +176,22 @@ impl Plugin for EightPlugin {
 
     type SysExMessage = ();
     type BackgroundTask = ();
+    type Editor = EditorWindow;
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
     }
 
-    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        let params = Arc::clone(&self.params);
-        let shared = Arc::clone(&self.shared);
-        let editor_state = Arc::clone(&self.params.editor_state);
-
-        create_egui_editor(
-            editor_state,
-            EditorUi::new(shared, params),
-            |ctx, state| {
-                zerosize_ui::install(ctx, fs1r_skin());
-                state.bg3d.reset_gl_context();
-            },
-            move |ui, setter, state| {
-                scale::apply_zoom(ui.ctx(), &state.params.editor_state);
-                state.show(ui, Some(setter));
-            },
-        )
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        let ui = EditorUi::new(Arc::clone(&self.shared), Arc::clone(&self.params));
+        Some(EditorWindow::new(ui))
     }
 
-    fn initialize(
+    fn activate(
         &mut self,
         _audio_io_layout: &AudioIOLayout,
         buffer_config: &BufferConfig,
-        context: &mut impl InitContext<Self>,
+        context: &mut impl ActivateContext<Self>,
     ) -> bool {
         self.engine
             .set_sample_rate(f64::from(buffer_config.sample_rate));
@@ -351,14 +339,16 @@ impl Vst3Plugin for EightPlugin {
         &[Vst3SubCategory::Instrument, Vst3SubCategory::Synth];
 }
 
-nih_export_clap!(EightPlugin);
-nih_export_vst3!(EightPlugin);
+nice_export_clap!(EightPlugin);
+nice_export_vst3!(EightPlugin);
 
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
     use std::collections::VecDeque;
 
+    use nice_plug::context::process::SendEventError;
+    use nice_plug::midi::VoiceID;
     use zerosize_xmod::{Address, Panel, RouteState};
 
     use super::*;
@@ -372,7 +362,7 @@ mod tests {
         transport: Transport,
     }
 
-    impl InitContext<EightPlugin> for Host {
+    impl ActivateContext<EightPlugin> for Host {
         fn plugin_api(&self) -> PluginApi {
             PluginApi::Clap
         }
@@ -395,11 +385,44 @@ mod tests {
         fn next_event(&mut self) -> Option<NoteEvent<()>> {
             self.events.pop_front()
         }
-        fn send_event(&mut self, _: NoteEvent<()>) {}
+        fn try_send_event(
+            &mut self,
+            event: NoteEvent<()>,
+        ) -> Result<(), (NoteEvent<()>, SendEventError)> {
+            Err((event, SendEventError::NoOutputBuffer))
+        }
+        fn request_restart(&self) {}
         fn set_latency_samples(&self, samples: u32) {
             self.latency.set(samples);
         }
         fn set_current_voice_capacity(&self, _: u32) {}
+    }
+
+    #[test]
+    fn host_events_become_midi_bytes() {
+        let (timing, voice_id) = (0, VoiceID::Wildcard);
+        let (channel, key) = (Channel::Number(2), Key::Number(60));
+        let velocity = 1.0;
+        let on = NoteEvent::NoteOn {
+            timing,
+            voice_id,
+            channel,
+            key,
+            velocity,
+        };
+        assert_eq!(midi_message(&on), Some(([0x92, 60, 127], 3)));
+        let off = |channel, key| NoteEvent::NoteOff {
+            timing,
+            voice_id,
+            channel,
+            key,
+            velocity: 0.0,
+        };
+        let bytes = midi_message(&off(channel, key));
+        assert_eq!(bytes, Some(([0x82, 60, 0], 3)));
+        // Every note, without a channel.
+        let bytes = midi_message(&off(Channel::Wildcard, Key::Wildcard));
+        assert_eq!(bytes, Some(([0xB0, 123, 0], 3)));
     }
 
     /// The plugin in a host, and what it played.
@@ -435,7 +458,7 @@ mod tests {
                 process_mode: ProcessMode::Realtime,
             };
             let layout = &EightPlugin::AUDIO_IO_LAYOUTS[0];
-            assert!(self.plugin.initialize(layout, &config, &mut self.host));
+            assert!(self.plugin.activate(layout, &config, &mut self.host));
         }
 
         fn panel(&self) -> Panel {
@@ -450,13 +473,14 @@ mod tests {
         }
 
         fn note(&mut self, timing: u32, on: bool) {
-            let (voice_id, channel, note, velocity) = (None, 0, 60, 0.8);
+            let voice_id = VoiceID::Wildcard;
+            let (channel, key, velocity) = (Channel::Number(0), Key::Number(60), 0.8);
             self.host.events.push_back(if on {
                 NoteEvent::NoteOn {
                     timing,
                     voice_id,
                     channel,
-                    note,
+                    key,
                     velocity,
                 }
             } else {
@@ -464,7 +488,7 @@ mod tests {
                     timing,
                     voice_id,
                     channel,
-                    note,
+                    key,
                     velocity,
                 }
             });

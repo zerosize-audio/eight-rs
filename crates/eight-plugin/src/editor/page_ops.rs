@@ -4,10 +4,8 @@
 //! `OPS` tab: 8 Voiced FM Operators, interactive 88-Algorithm routing diagram, live FSVR
 //! operator waveform plot, live per-operator level meters, Amp EG, Freq EG & Key Scaling.
 
+use egui::{Align2, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use eight_core::sysex::{SPECTRAL_FORMS, decode_algorithm};
-use nih_plug_egui::egui::{
-    Align2, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
-};
 use zerosize_ui::{
     Capsule, DotGraph, Envelope, KnobSize, Label, Segment, Skin, Switch, Type, paint_tracked, rule,
 };

@@ -587,7 +587,7 @@ fn controller_destinations_do_what_their_labels_say() {
 #[test]
 fn every_page_draws_for_every_init_patch_and_with_an_fseq() {
     let mut rig = Rig::new();
-    let ctx = nih_plug_egui::egui::Context::default();
+    let ctx = egui::Context::default();
     eight_plugin::params::fs1r_skin().install(&ctx);
     for idx in 0..=Fs1rState::INIT_TEMPLATE_COUNT {
         rig.ed.load_template(idx);
@@ -599,7 +599,7 @@ fn every_page_draws_for_every_init_patch_and_with_an_fseq() {
         let before = rig.ed.patch.clone();
         for page in 0..9 {
             rig.ed.page = page;
-            let input = nih_plug_egui::egui::RawInput::default();
+            let input = egui::RawInput::default();
             let mut out = ctx.run_ui(input, |ui| rig.ed.show(ui, None));
             out.textures_delta.clear();
             assert_ne!(out.shapes.len(), 0, "page {page}");
@@ -612,7 +612,7 @@ fn every_page_draws_for_every_init_patch_and_with_an_fseq() {
 #[derive(Debug)]
 struct Dropped(std::path::PathBuf);
 
-impl nih_plug_egui::egui::DroppedFile for Dropped {
+impl egui::DroppedFile for Dropped {
     fn path(&self) -> &std::path::Path {
         &self.0
     }
@@ -627,12 +627,12 @@ fn a_file_dropped_on_the_window_is_imported_by_its_extension() {
     let dir = std::env::temp_dir().join(format!("eight-rs-drop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut rig = Rig::new();
-    let ctx = nih_plug_egui::egui::Context::default();
+    let ctx = egui::Context::default();
     eight_plugin::params::fs1r_skin().install(&ctx);
     let mut drop = |name: &str, bytes: &[u8]| {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
-        let input = nih_plug_egui::egui::RawInput {
+        let input = egui::RawInput {
             dropped_files: vec![Arc::new(Dropped(path))],
             ..Default::default()
         };
