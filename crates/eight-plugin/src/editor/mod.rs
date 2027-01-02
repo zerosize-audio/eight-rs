@@ -101,6 +101,9 @@ pub struct OpenFile {
     pub loaded: Option<usize>,
 }
 
+/// How often the editor looks for news while nothing on it moves.
+const AT_REST: Duration = Duration::from_millis(100);
+
 pub struct EditorUi {
     pub shared: Arc<Shared>,
     pub params: Arc<EightParams>,
@@ -611,6 +614,8 @@ impl EditorUi {
     /// Render one full `1280 × 960` logical frame inside `CentralPanel`.
     pub fn show(&mut self, root: &mut Ui, setter: Option<&ParamSetter<'_>>) {
         let ctx = &root.ctx().clone();
+        // Notes, file dialogs and the host change what is shown, and none of them asks for a frame.
+        ctx.request_repaint_after(AT_REST);
         self.take_dropped_files(ctx);
         self.poll_background();
         // The host may take a few frames to answer a request, or refuse it.
