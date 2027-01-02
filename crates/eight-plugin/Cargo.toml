@@ -22,16 +22,17 @@ nih_plug = { workspace = true, features = ["assert_process_allocs"] }
 nih_plug_egui = { workspace = true }
 zerosize-randomize = { workspace = true, features = ["ui"] }
 zerosize-ui = { workspace = true }
+zerosize-xmod = { workspace = true }
+zerosize-xmod-link = { workspace = true }
+zerosize-xmod-ui = { workspace = true }
+zerosize-dialog = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# For the Linux backend of the dialogs that `zerosize-dialog` wraps.
 rfd = "0.15"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 gltf = "1.4"
 dirs = "6"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-dispatch2 = "0.3"
-objc2 = "0.6"
 
 [dev-dependencies]
 zerosize-randomize = { workspace = true, features = ["dev"] }

@@ -1,0 +1,809 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 40815fc..7277c46 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -115,6 +115,7 @@ add_library(fsvrLib STATIC
+     src/engine/controllers.cpp
+     src/engine/fseq.cpp
+     src/engine/midi.cpp
++    src/engine/modulation.cpp
+     src/engine/notes.cpp
+     src/presets/patch.cpp
+     src/presets/rom.cpp
+diff --git a/src/device/device.cpp b/src/device/device.cpp
+index 5f27ff2..2c8f643 100644
+--- a/src/device/device.cpp
++++ b/src/device/device.cpp
+@@ -21,15 +21,11 @@ struct Device::Impl {
+     Rom rom;
+     double hostRate = ENGINE_RATE;
+     double pos = 0;                          // fractional read position between engine samples
+-    float eng[2][256]; int engFill = 0, engRead = 0;
++    float eng[2][FEED]; bool stepped = false; int engFill = 0, engRead = 0;
+     float hist[2][2 * TAPS] = {}; int at = 0;   // the last TAPS engine samples, each written twice so a window is contiguous
+     std::vector<float> kern = std::vector<float>((PHASES + 1) * TAPS);   // phase-major, built by setSampleRate
+     bool echo = false;
+     inline void pull() {
+-        if (engRead >= engFill) {
+-            engFill = 256; engRead = 0;
+-            s.render(eng[0], eng[1], engFill);
+-        }
+         for (int c = 0; c < 2; c++) hist[c][at] = hist[c][at + TAPS] = eng[c][engRead];
+         at = (at + 1) % TAPS;
+         engRead++;
+@@ -92,14 +88,32 @@ void Device::process(float* outL, float* outR, int n) {
+         p->s.render(outL, outR, n);
+         return;
+     }
++    for (int i = 0; (i += read(outL + i, outR + i, n - i)) < n; ) {
++        p->s.render(p->eng[0], p->eng[1], FEED);
++        p->engFill = FEED; p->engRead = 0;
++    }
++}
++
++int Device::read(float* outL, float* outR, int n) {
+     const double step = ENGINE_RATE / p->hostRate;
+     for (int i = 0; i < n; i++) {
+-        p->pos += step;
+-        while (p->pos >= 1.0) { p->pos -= 1.0; p->pull(); }
++        if (!p->stepped) p->pos += step;
++        p->stepped = true;                   // also when it goes on from here after a feed
++        while (p->pos >= 1.0) { if (p->engRead >= p->engFill) return i; p->pos -= 1.0; p->pull(); }
++        p->stepped = false;
+         p->read(p->pos, outL[i], outR[i]);
+     }
++    return n;
++}
++
++void Device::feed(const float* l, const float* r, int frames) {
++    p->engFill = std::clamp(frames, 0, FEED); p->engRead = 0;
++    memcpy(p->eng[0], l, p->engFill * sizeof(float)); memcpy(p->eng[1], r, p->engFill * sizeof(float));
+ }
+ 
++int Device::effectType(int block) const { return ((const uint8_t*)&p->s.perf)[block == 0 ? 168 : block == 1 ? 171 : 175]; }
++void Device::render(float* outL, float* outR, int frames, const FsvrModulation* modulation) { p->s.render(outL, outR, frames, modulation); }
++
+ void Device::sendMidi(const uint8_t* b, size_t len) {
+     if (!len) return;
+     if (b[0] == 0xF0) {
+@@ -113,7 +127,10 @@ void Device::sendMidi(const uint8_t* b, size_t len) {
+         return;
+     }
+     std::lock_guard<std::mutex> lk(p->s.mtx);
++    const bool key = (b[0] & 0xE0) == 0x80 && p->s.moved.count;   // a note starts from the parameters as they are moved
++    if (key) p->s.mod_open();
+     p->s.midi_in(b[0], len > 1 ? b[1] & 0x7F : 0, len > 2 ? b[2] & 0x7F : 0);
++    if (key) p->s.mod_close();
+ }
+ 
+ bool Device::nextMidiOut(std::vector<uint8_t>& out) {
+diff --git a/src/engine/controllers.cpp b/src/engine/controllers.cpp
+index 338a250..fbadccb 100644
+--- a/src/engine/controllers.cpp
++++ b/src/engine/controllers.cpp
+@@ -30,6 +30,7 @@ int Synth::ctrl_offset(int part, int dest) const {
+ // Destinations 1-16, the insertion parameters and its two sends: sent to the effect host when one of the part's
+ // sources moves. The last part to move wins.
+ void Synth::fx_controls(int part) {
++    fxPart = part;                          // XMOD (modulation.cpp)
+     for (int s = 0; s < 8; s++) {
+         int d = perf.c[0x40 + s] & 0x3F;
+         if (d >= 1 && d <= 16) { fx.control(d, ctrl_offset(part, d)); fxDry.control(d, ctrl_offset(part, d)); }
+diff --git a/src/engine/modulation.cpp b/src/engine/modulation.cpp
+new file mode 100644
+index 0000000..972fb93
+--- /dev/null
++++ b/src/engine/modulation.cpp
+@@ -0,0 +1,184 @@
++// engine/modulation.cpp - offsets on the parameters, and the slow signals of the newest voice (engine/modulation.h).
++//
++// Added by eight-rs for XMOD, not part of FSVR.
++//
++// A parameter without a hook of its own moves as an edit would move it: its byte is written, and what is derived from
++// it is made again. The patch's own bytes wait in Moved::base and are back before anything outside can read them.
++#include "engine/synth.h"
++
++void decode_voice(Voice& V);
++
++namespace {
++constexpr int COMMON = 80 + 112, PART = 52, VOICE = 608;
++constexpr int part_at(int p) { return COMMON + p * (PART + VOICE); }
++static_assert(part_at(4) == Synth::Moved::BYTES, "every byte that a patch stores");
++
++template <class F> void each_block(Perf& P, F f) {
++    f((uint8_t*)&P, 0, COMMON);
++    for (int p = 0; p < 4; p++) { f(P.part[p].p, part_at(p), PART); f(P.part[p].voice.raw, part_at(p) + PART, VOICE); }
++}
++
++void decode(Voice& V) { const auto edits = V.corrEdit; decode_voice(V); V.corrEdit = edits; }
++
++void move(uint8_t* image, const FsvrOffset& o, float by) {
++    if (!std::isfinite(by)) return;
++    for (int p = 0; p < 4; p++) {
++        if (o.block != FSVR_COMMON && o.part != FSVR_ALL_PARTS && o.part != p) continue;
++        uint8_t* b = image + o.at;
++        if (o.block != FSVR_COMMON) b += part_at(p);
++        if (o.block >= FSVR_VOICE) b += PART;
++        if (o.block == FSVR_OPERATOR) b += 112 + 62 * o.op;
++        const int mask = (1 << o.width) - 1, stored = o.wide ? (b[0] & 0x7F) << 7 | (b[1] & 0x7F) : b[0];
++        const int was = stored >> o.shift & mask;
++        // A stored value outside the range stays unless it is moved towards it
++        const int to = clampi((int)lround(was + (double)by), std::min<int>(o.lo, was), std::max<int>(o.hi, was));
++        const int now = (stored & ~(mask << o.shift)) | to << o.shift;
++        if (o.wide) { b[0] = (uint8_t)(now >> 7 & 0x7F); b[1] = (uint8_t)(now & 0x7F); } else b[0] = (uint8_t)now;
++        if (o.block == FSVR_COMMON) break;
++    }
++}
++}
++
++// Takes over the offsets of a render call. A part that had some and has none now is derived from the patch again.
++void Synth::mod_begin(const FsvrModulation* m) {
++    mod = m; frame = 0;
++    moved.count = m ? std::min<int>(m->count, FSVR_MAX_OFFSETS) : 0;
++    for (int i = 0; i < moved.count; i++) { moved.list[i] = m->offsets[i]; moved.held[i] = m->offsets[i].value[0] * m->offsets[i].scale; }
++    if (moved.count) mod_open();
++    if (!moved.count && moved.fxDepth) { fx_controls(fxPart); moved.fxDepth = false; }
++    moved.redo |= moved.stale;                  // also what an edit since the last call derived without the offsets
++}
++
++void Synth::mod_open() {
++    // An effect type just picked writes its defaults into the patch: let it, before the bytes are ours
++    for (int at : {168, 171, 175}) if (((const uint8_t*)&perf)[at] != fx.host.perf[at]) { fx_sync(); break; }
++    each_block(perf, [&](uint8_t* b, int at, int n) { memcpy(moved.base + at, b, n); });
++    memcpy(moved.put, moved.base, sizeof moved.put);
++    moved.open = true;
++    mod_write();
++}
++
++// A controller set's depth. The part's byte that the set moves holds what the controller made of it when it moved last,
++// so it moves on by the difference that the depth makes now. The effect host is told again.
++void Synth::mod_depths(uint8_t* want) {
++    constexpr int DEST = 0x40, DEPTH = 0x48;
++    bool fx = false;
++    for (int s = 0; s < 8; s++) {
++        const uint8_t to = want[DEPTH + s], was = moved.base[DEPTH + s];
++        const int d = want[DEST + s] & 0x3F;
++        if (to == was) continue;
++        if (d >= 1 && d <= 16) fx = true;
++        if (d < 17 || d > 33) continue;
++        for (int p = 0; p < 4; p++) {
++            const Part& pt = perf.part[p];
++            uint8_t& b = want[part_at(p) + Part::CTL_BYTE[d - 17]];
++            if (!ctrl_set_active(p, s, d) || (d == 18 && b == 0)) continue;
++            auto made = [&](uint8_t depth) { perf.c[0x48 + s] = depth; return ctrl_part(p, d, pt.ctlBase[d - 17]); };
++            const int old = made(was), now = made(to);
++            b = (uint8_t)clampi(b + now - old, d == 18, 127);
++        }
++    }
++    moved.fxDepth |= fx;
++}
++
++// Writes the bytes as they are at this frame
++void Synth::mod_write() {
++    uint8_t want[Moved::BYTES];
++    memcpy(want, moved.base, sizeof want);
++    for (int i = 0; i < moved.count; i++) move(want, moved.list[i], moved.held[i]);
++    mod_depths(want);
++    const bool depths = memcmp(want + 0x48, moved.put + 0x48, 8);
++    memcpy((uint8_t*)&perf, want, COMMON);
++    if (depths && moved.fxDepth) fx_controls(fxPart);
++    for (int p = 0; p < 4; p++) {
++        const int at = part_at(p), n = PART + VOICE;
++        if (memcmp(want + at, moved.base + at, n)) moved.stale |= 1 << p;
++        if (!memcmp(want + at, moved.put + at, n)) continue;
++        memcpy(perf.part[p].p, want + at, PART); memcpy(perf.part[p].voice.raw, want + at + PART, VOICE);
++        decode(perf.part[p].voice);
++        moved.redo |= 1 << p;
++    }
++    memcpy(moved.put, want, sizeof want);
++}
++
++// On a tick, before it runs: the values of this frame, and what follows from them
++void Synth::mod_tick() {
++    if (!moved.open) return;
++    for (int i = 0; i < moved.count; i++) moved.held[i] = moved.list[i].value[frame] * moved.list[i].scale;
++    mod_write();
++    mod_derive();
++}
++
++void Synth::mod_derive() {
++    for (int p = 0; p < 4; p++) if (moved.redo >> p & 1) { voice_changed(p); if (fltSw >> p & 1) filter_sync(p); }
++    moved.redo = 0;
++    if (!moved.open) moved.stale = 0;
++    else if (memcmp(&perf, fx.host.perf, COMMON)) fx_sync();
++}
++
++// Puts the patch back. A byte that the engine has written since is the patch's new one.
++void Synth::mod_close() {
++    if (!moved.open) return;
++    each_block(perf, [&](uint8_t* b, int at, int n) { for (int i = 0; i < n; i++) if (b[i] == moved.put[at + i]) b[i] = moved.base[at + i]; });
++    for (int p = 0; p < 4; p++) if (memcmp(moved.put + part_at(p) + PART, moved.base + part_at(p) + PART, VOICE)) decode(perf.part[p].voice);
++    moved.open = false;
++}
++
++void Synth::mod_end(int frames) {
++    if (frames > 0) {
++        for (int i = 0; i < moved.count; i++) moved.held[i] = moved.list[i].value[frames - 1] * moved.list[i].scale;
++        for (int p = 0; p < 4; p++) panBy[p] = mod && mod->pan[p] ? mod->pan[p][frames - 1] : 0.0f;
++    }
++    mod_close();
++    mod = nullptr;
++}
++
++// The slow signals, held over these frames
++void Synth::mod_listen(int from, int to) {
++    const Chan* c = nullptr;
++    for (const Chan& x : chans()) {
++        if (!x.age) continue;
++        const bool on = x.active && !x.silent, best = c && c->active && !c->silent;
++        if (!c || on > best || (on == best && x.age > c->age)) c = &x;
++    }
++    const bool on = c && c->active && !c->silent;
++    auto put = [&](float* out, double x) { if (out) std::fill(out + from, out + to, (float)std::clamp(x, -1.0, 1.0)); };
++    if (c) {
++        put(mod->lfo1, c->lfoVal / 128.0 * (double)(c->lfoFade >> 8) / 255.0);
++        put(mod->pitch_eg, on ? c->pegCur / 16384.0 : 0.0);
++        const int slot = int(c - ch), of = (slot + 2) & 15;     // the modulators' own order (filters/filter.cpp)
++        const Modulators& m = flt.bank[slot >> 4].mod;
++        put(mod->lfo2, c->filtered ? m.lfoOut[of] / 128.0 : 0.0);
++        put(mod->filter_eg, c->filtered && on ? m.egOut[of] / 128.0 : 0.0);
++        for (int o = 0; o < 8; o++) {
++            put(mod->voiced_eg[o], on && !c->op[o].eg.done() ? db2lin(c->op[o].eg.cur) : 0.0);
++            put(mod->unvoiced_eg[o], on && !c->op[o].ueg.done() ? db2lin(c->op[o].ueg.cur) : 0.0);
++        }
++    }
++    put(mod->fseq, fseq.valid && fseq.endStep > 0 ? (double)fseqStep / fseq.endStep : 0.0);
++}
++
++bool Synth::mod_slow() const {
++    if (!mod) return false;
++    bool any = mod->lfo1 || mod->lfo2 || mod->pitch_eg || mod->filter_eg || mod->fseq;
++    for (int o = 0; o < 8; o++) any |= mod->voiced_eg[o] || mod->unvoiced_eg[o];
++    return any;
++}
++
++// The cutoffs of this frame, into the filter voices
++void Synth::mod_cutoff(int nf) {
++    for (int n = 0; n < nf; n++) {
++        auto& L = flt.bank[n >> 4].lanes;
++        const float* m = mod ? mod->cutoff[ch[n].part] : nullptr;
++        if (m) { L.ext[n & 15] = m[frame] * cal::CUTOFF_OCTAVE; L.anyExt = true; }
++        else if (L.anyExt) L.ext[n & 15] = 0;
++    }
++}
++
++// What moves a channel from this frame on. A channel that is not moved any more goes back to its own pitch.
++void Synth::mod_channel(Chan& C, int at) const {
++    if (!mod) { C.ext = {}; C.extPitch = C.extFormant = 0; return; }
++    C.ext = {mod->phase[C.part], mod->pitch[C.part], mod->formant[C.part], mod->voiced, mod->unvoiced, at};
++    if (!C.ext.pitch) C.extPitch = 0;
++    if (!C.ext.formant) C.extFormant = 0;
++}
+diff --git a/src/engine/modulation.h b/src/engine/modulation.h
+new file mode 100644
+index 0000000..3d00647
+--- /dev/null
++++ b/src/engine/modulation.h
+@@ -0,0 +1,39 @@
++// engine/modulation.h - what moves the sound from outside while it renders, and what the outside listens to.
++//
++// Added by eight-rs for XMOD, not part of FSVR. Plain C, shared with the bridge to Rust. Every pointer is an array
++// with a value for each frame of the render call, at 48 kHz, or null. With all of them null, nothing changes, to the
++// last bit.
++#pragma once
++#include <stdint.h>
++
++#define FSVR_MAX_OFFSETS 1024
++#define FSVR_ALL_PARTS 0xFF
++
++enum FsvrBlock { FSVR_COMMON, FSVR_PART, FSVR_VOICE, FSVR_OPERATOR };
++
++// Moves a parameter by the value of the tick times scale, in steps of the stored value, and keeps it between lo and hi. The patch
++// keeps its own value: the bytes are put back before the render call or the note returns.
++typedef struct FsvrOffset {
++    const float* value; float scale;
++    uint16_t at, lo, hi;                   // the byte within its block, and the stored values it may take
++    uint8_t block, part, op;               // part: FSVR_ALL_PARTS for each one
++    uint8_t shift, width, wide;            // the bits within the byte, or two bytes of 7 bits, the high one first
++} FsvrOffset;
++
++typedef struct FsvrModulation {
++    // In, a part each.
++    const float* phase[4];                 // turns, into every voiced operator
++    const float* pitch[4];                 // semitones
++    const float* formant[4];               // semitones, into the formants' centres
++    const float* cutoff[4];                // octaves
++    const float* level[4];                 // added to the part's gain of 1, after the filter
++    const float* pan[4];                   // of the whole width
++    const FsvrOffset* offsets; int32_t count;
++    // Out. Added up over the voices:
++    float* voiced[8]; float* unvoiced[8];
++    float* part[4];                        // before the effects
++    // Of the voice that plays the newest note:
++    float* lfo1; float* lfo2; float* pitch_eg; float* filter_eg;
++    float* voiced_eg[8]; float* unvoiced_eg[8];
++    float* fseq;                           // the place in the sequence, 0 to 1
++} FsvrModulation;
+diff --git a/src/engine/notes.cpp b/src/engine/notes.cpp
+index af58893..6980e2e 100644
+--- a/src/engine/notes.cpp
++++ b/src/engine/notes.cpp
+@@ -416,12 +416,15 @@ void Synth::refresh_pan(Chan& C, const Part& pt) {
+     int idx = pan_index(base, pt.p[0x28], C.noteP);
+     idx += ((C.lfoVal * std::max(1, to127(clampi(pt.p[0x29], 0, 99))) * (int)(C.lfoFade >> 8)) >> 16) / 2; // pan LFO depth: to127(byte), 1 at 0
+     if (perf.c[0x11]) idx += (perf.c[0x11] - 64) / 2;                              // performance pan
++    const float by = mod && mod->pan[C.part] ? mod->pan[C.part][frame] : panBy[C.part];
++    if (by != 0.0f) idx += (int)lround(by * 127.0);
+     idx = clampi(idx, 0, 127);
+     C.panL = db2lin(-LEVEL_DB * PANL[idx]); C.panR = db2lin(-LEVEL_DB * PANR[idx]);
+ }
+ 
+ void Synth::tick() {
+     ctlSerial++;
++    mod_tick();
+     double dt = 1.0 / TICK_HZ;
+     fseq_tick(dt);
+     for (int n = 0; n < nchan; n++) {
+diff --git a/src/engine/render.cpp b/src/engine/render.cpp
+index 8e9f6f9..f96af30 100644
+--- a/src/engine/render.cpp
++++ b/src/engine/render.cpp
+@@ -1,13 +1,7 @@
+ // engine/render.cpp - the sample loop: channels, filter voices, part buses, effects.
+ #include "engine/synth.h"
+ 
+-void Synth::render(float* outL, float* outR, int frames) {
+-    std::lock_guard<std::mutex> lk(mtx);
+-    const tuning::NoDenormals flush;
+-    ctlSerial++;                               // MIDI and edits land between render calls
+-    fx_sync();
+-    filter_latch();
+-    for (int p = 0; p < 4; p++) if (fltSw >> p & 1) filter_sync(p);
++Synth::Sends Synth::sends() const {
+     // Part routing: a part with its insertion switch on feeds the insertion bus only, any other the dry bus and both sends.
+     Sends s;
+     for (int p = 0; p < 4; p++) {
+@@ -16,6 +10,21 @@ void Synth::render(float* outL, float* outR, int frames) {
+         s.dry[p] = sendlvl(q[0x11]);
+         s.var[p] = sendlvl(q[0x12]); s.rev[p] = sendlvl(q[0x13]);
+     }
++    return s;
++}
++
++void Synth::render(float* outL, float* outR, int frames, const FsvrModulation* m) {
++    std::lock_guard<std::mutex> lk(mtx);
++    const tuning::NoDenormals flush;
++    ctlSerial++;                               // MIDI and edits land between render calls
++    mod_begin(m);
++    struct End { Synth& s; int frames; ~End() { s.mod_end(frames); } } end{*this, frames};
++    const bool slow = mod_slow();
++    fx_sync();
++    filter_latch();
++    for (int p = 0; p < 4; p++) if (fltSw >> p & 1) filter_sync(p);
++    mod_derive();
++    Sends s = sends();
+     sense_tick(frames / (double)SR);
+     // Ours: the loop runs in segments, a tick to the next, every channel over the whole segment and then the mix a
+     // sample at a time (render_segment). Nothing a channel's sample reads moves between ticks but what its own
+@@ -24,10 +33,13 @@ void Synth::render(float* outL, float* outR, int frames) {
+     // under FSVR_RENDER=serial.
+     if (serialOnly || asleep || quiet + frames >= SR) { render_serial(outL, outR, frames, s); return; }
+     for (int i = 0; i < frames;) {
+-        tickAcc += TICK_HZ / SR; while (tickAcc >= 1) { tickAcc -= 1; tick(); }
++        frame = i;
++        tickAcc += TICK_HZ / SR; while (tickAcc >= 1) { tickAcc -= 1; tick(); if (moved.open) s = sends(); }
+         int n = 1;                             // to the next tick, the accumulator stepped as the serial loop steps it
+-        while (i + n < frames && n < SEG_MAX && tickAcc + TICK_HZ / SR < 1) { tickAcc += TICK_HZ / SR; n++; }
++        const int most = slow ? 32 : SEG_MAX;  // an envelope is listened to at 1.5 kHz
++        while (i + n < frames && n < most && tickAcc + TICK_HZ / SR < 1) { tickAcc += TICK_HZ / SR; n++; }
+         render_segment(outL + i, outR + i, n, s);
++        if (slow) mod_listen(i, i + n);
+         i += n;
+     }
+ }
+@@ -42,6 +54,8 @@ void Synth::render_segment(float* outL, float* outR, int n, const Sends& s) {
+     int until[MAX_CHAN] = {};                  // the sample a channel rendered up to; 0 for one that was not active
+     bool done[MAX_CHAN] = {};
+     const fsvr::TgKernels& K = fsvr::tg_kernels();
++    float* taps[16]; bool tapped = false;
++    for (int o = 0; o < 16; o++) { taps[o] = !mod ? nullptr : o < 8 ? mod->voiced[o] : mod->unvoiced[o - 8]; tapped |= taps[o] != nullptr; }
+     if (egDecimation == 1) {
+         int order[MAX_CHAN], count = 0;
+         for (int p = 0; p < 4; p++) for (int c = 0; c < nchan; c++) if (ch[c].active && !ch[c].silent && ch[c].part == p) order[count++] = c;
+@@ -51,23 +65,30 @@ void Synth::render_segment(float* outL, float* outR, int n, const Sends& s) {
+             for (int l = 0; l < G.lanes; l++) {
+                 const int c = order[i + l];
+                 G.chan[l] = &ch[c]; G.voice[l] = &perf.part[ch[c].part].voice; G.fseq[l] = fseq_on(ch[c].part); G.out[l] = chanOut[c];
++                mod_channel(ch[c], frame);
+             }
++            G.at = frame; G.tapped = tapped;
+             G.gateDb = gateDb; G.ctlDecimation = ctlDecimation; G.ctlSerial = ctlSerial; G.now = now;
+             K.render_group(G, n);
+             for (int l = 0; l < G.lanes; l++) if (G.flipAt[l] < 0) { until[order[i + l]] = n; done[order[i + l]] = true; }
++            if (tapped) for (int o = 0; o < 16; o++) if (taps[o]) for (int l = 0; l < G.lanes; l++) if (G.flipAt[l] < 0)
++                for (int t = 0; t < n; t++) taps[o][frame + t] += G.tap[o][t][l];
+         }
+         for (int c = 0; c < nchan; c++) if (done[c]) { for (int t = 0; t < n; t++) busy[t] = true; break; }   // a lane the kernel kept sounded throughout
+     }
+     for (int c = 0; c < nchan; c++) {
+         if (done[c]) continue;
+         Chan& C = ch[c];
++        mod_channel(C, frame);
+         until[c] = C.active ? render_chan_block(C, perf.part[C.part].voice, fseq_on(C.part), gateDb, ctlDecimation, egDecimation, ctlSerial, now, chanOut[c], busy, n) : 0;
+     }
+     // The channels that rendered, in channel order, so the sums below are the serial loop's to the bit and a sample
+     // does not walk the channels that did not.
+     int live[MAX_CHAN], nlive = 0;
+     for (int c = 0; c < nchan; c++) if (until[c] > 0) live[nlive++] = c;
++    const int first = frame;
+     for (int t = 0; t < n; t++) {
++        frame = first + t;
+         double pl[4] = {}, pr[4] = {}, v[MAX_CHAN];
+         std::fill(v, v + nf, 0.0);             // the filter banks' slots; nothing reads past them
+         for (int k = 0; k < nlive; k++) {
+@@ -83,10 +104,13 @@ void Synth::render_segment(float* outL, float* outR, int n, const Sends& s) {
+ }
+ 
+ // The reference: a sample at a time throughout.
+-void Synth::render_serial(float* outL, float* outR, int frames, const Sends& s) {
++void Synth::render_serial(float* outL, float* outR, int frames, Sends s) {
++    const bool slow = mod_slow();
+     // Ours: an engine with nothing to play sleeps. Once no channel has been active and the output has held one value for a second, which is every reverb tail and filter ring-down gone under the DAC's last step, each block computes its first sample in full and repeats it for the rest, and wakes the moment that sample moves or a channel starts. An idle instance was 12 % of a desktop core (A001 Zap!, A020 Vox Morph), the effect section and the filter chip running on silence; asleep it is 1/256 of that. The FS1R runs its chips regardless. What sleeping changes is invisible at the output: the effect LFOs and the filter's modulators advance one sample a block rather than a block, so they come back at another phase.
+     bool skipping = false;
+     for (int i = 0; i < frames; i++, now++) {
++        frame = i;
++        if (slow && i % 32 == 0) mod_listen(i, std::min(i + 32, frames));
+         if (asleep && i > 0) {
+             // The rest of the block repeats the held sample, from wherever in it the engine fell asleep. A silent
+             // channel's last envelopes still count down over those samples to the one the allocator frees it on.
+@@ -94,7 +118,7 @@ void Synth::render_serial(float* outL, float* outR, int frames, const Sends& s)
+             outL[i] = lastL; outR[i] = lastR; continue;
+         }
+         bool any = false;
+-        tickAcc += TICK_HZ / SR; while (tickAcc >= 1) { tickAcc -= 1; tick(); }
++        tickAcc += TICK_HZ / SR; while (tickAcc >= 1) { tickAcc -= 1; tick(); if (moved.open) s = sends(); }
+         // The channels, each panned onto its part's pair. While a part has its filter on the first sixteen
+         // pass through the filter chip first, sounding or not, so that a filter rings out after its note.
+         // With fltWide the other sixteen have filter voices too, and a channel of an unfiltered part goes straight on.
+@@ -106,6 +130,7 @@ void Synth::render_serial(float* outL, float* outR, int frames, const Sends& s)
+             if (!c.active) continue;
+             if (!c.silent || c.freezeLeft < 0) any = true;   // a silent channel counting down plays nothing more
+             const bool steps = !c.silent;
++            mod_channel(c, i);
+             const double m = render_chan(c, perf.part[c.part].voice, fseq_on(c.part), gateDb, ctlDecimation, egDecimation, ctlSerial);
+             if (steps) c.ran = now + 1;
+             if (n < nf && (c.filtered || !fltWide)) v[n] = m; else { pl[c.part] += m * c.panL; pr[c.part] += m * c.panR; }
+@@ -118,8 +143,13 @@ void Synth::render_serial(float* outL, float* outR, int frames, const Sends& s)
+ // effects, the output, and whether the engine may sleep.
+ void Synth::mix_sample(float* outL, float* outR, int i, double v[MAX_CHAN], double pl[4], double pr[4], bool any, const Sends& s) {
+     const int nf = flt_banks() * FILTER_CHANNELS;
++    mod_cutoff(nf);
+     flt.run(flt_banks(), v);
+     for (int n = 0; n < nf; n++) { pl[ch[n].part] += v[n] * ch[n].panL; pr[ch[n].part] += v[n] * ch[n].panR; }
++    if (mod) for (int p = 0; p < 4; p++) {
++        if (mod->level[p]) { const double g = std::max(0.0, 1.0 + mod->level[p][frame]); pl[p] *= g; pr[p] *= g; }
++        if (mod->part[p]) mod->part[p][frame] = (float)(0.5 * (pl[p] + pr[p]));
++    }
+     for (int p = 0; p < 4; p++) partPeak[p] = std::max(partPeak[p], (float)std::max(std::fabs(pl[p]), std::fabs(pr[p])));
+     // Four stereo buses into the effects: dry, insertion, variation send, reverb send.
+     double bus[8] = {}, l, r;
+diff --git a/src/engine/synth.h b/src/engine/synth.h
+index a1feef9..aa6b7cb 100644
+--- a/src/engine/synth.h
++++ b/src/engine/synth.h
+@@ -22,6 +22,7 @@
+ #include "engine/tuning.h"
+ #include "math/fastmath.h"
+ #include "engine/scales.h"
++#include "engine/modulation.h"
+ #include "presets/voice.h"
+ #include "presets/performance.h"
+ #include "presets/rom.h"
+@@ -89,6 +90,18 @@ struct Synth {
+     Fseq fseq; bool fseqRun = false; double fseqAcc = 0, fseqPeriod = 0.01; int fseqStep = 0, fseqDir = 1; int fseqVel = 100; int fseqPart = -1;
+     bool fseqHeld = false, fseqClock = false; double fseqDelay = 0, fseqClockAcc = 0;
+     double tickAcc = 0;
++    // XMOD (modulation.cpp). What moves the sound during a render call, the frame it is at, and the parameters' bytes
++    // while they are moved. stale: the parts whose channels still hold what moved bytes gave them.
++    struct Moved {
++        static constexpr int BYTES = 80 + 112 + 4 * (52 + 608);
++        FsvrOffset list[FSVR_MAX_OFFSETS]; float held[FSVR_MAX_OFFSETS]; int count = 0; bool fxDepth = false;
++        uint8_t base[BYTES], put[BYTES]; bool open = false; int stale = 0, redo = 0;
++    } moved;
++    const FsvrModulation* mod = nullptr; int frame = 0; float panBy[4] = {}; int fxPart = 0;
++    void mod_begin(const FsvrModulation* m); void mod_depths(uint8_t* want); void mod_open(); void mod_write(); void mod_tick(); void mod_derive();
++    void mod_close(); void mod_end(int frames);
++    void mod_listen(int from, int to); bool mod_slow() const; void mod_cutoff(int nf);
++    void mod_channel(Chan& C, int at) const;
+     // Ours: counts the ticks and the render calls, the two moments a control refresh's inputs can move, so a
+     // refresh whose inputs have not moved is skipped (tonegen/channel.cpp, refresh_chan). Bit-identical.
+     uint64_t ctlSerial = 1;
+@@ -100,7 +113,8 @@ struct Synth {
+     double chanOut[MAX_CHAN][SEG_MAX];
+     struct Sends { double dry[4], var[4], rev[4]; bool ins[4]; };   // the parts onto the buses, once a call
+     fsvr::tonegen::Group group;                // the lane kernel's working set (render_segment)
+-    void render_serial(float* outL, float* outR, int frames, const Sends& s);
++    Sends sends() const;
++    void render_serial(float* outL, float* outR, int frames, Sends s);
+     void render_segment(float* outL, float* outR, int n, const Sends& s);
+     void mix_sample(float* outL, float* outR, int i, double v[MAX_CHAN], double pl[4], double pr[4], bool any, const Sends& s);
+     // Ours: the engine sleeps while nothing sounds (render.cpp). The output's last sample, and how long it has held.
+@@ -263,7 +277,7 @@ struct Synth {
+ 
+     // The first sixteen channels go through the filter chip while a part has its filter on. The part buses
+     // go through the effect chip (fx). Its individual out pair (common 0x14) is not rendered.
+-    void render(float* outL, float* outR, int frames);
++    void render(float* outL, float* outR, int frames, const FsvrModulation* m = nullptr);
+ };
+ 
+ int selftest(Synth& S);   // selftest/selftest.cpp
+diff --git a/src/filters/lanes.h b/src/filters/lanes.h
+index 7416124..ec65189 100644
+--- a/src/filters/lanes.h
++++ b/src/filters/lanes.h
+@@ -23,6 +23,7 @@ struct Lanes {
+     double type_k[N] = {};                                        // 0 for the six types, the type byte past them
+     double reso_a[N] = {}, reso_b[N] = {};                        // the two resonance words
+     double ramp[N] = {};                                          // the output ramp's step a sample
++    double ext[N] = {}; bool anyExt = false;                      // XMOD, added to the cutoff word that all of it gives
+     double glide[N] = {};                                         // ours: a one-pole on the cutoff word, 0 is the FS1R's step
+     double exp_slope[N] = {}, reso_bias[N] = {}, fb_scale[N] = {};   // the program's own constants
+     double stage_k[N] = {}, damp_k[N] = {}, pole_k[N] = {};
+diff --git a/src/fs1r/cal.h b/src/fs1r/cal.h
+index cccd84d..1acc35e 100644
+--- a/src/fs1r/cal.h
++++ b/src/fs1r/cal.h
+@@ -81,6 +81,7 @@ static const double FX_DRY_GAIN  = 5.646458;// the effect chip model's dry path
+                                             // full-scale word in, 15.04 dB. 
+ static const double LEVEL_SLEW_MS= 1.6;     // the voiced level register does not step, it glides, one pole with this time constant. MEASURED on a real FS1R under an Fseq that rewrites the level thirty to eighty dB at a time, where the octave band error bottoms at 4.74 dB here, against 9.7 for a register that steps and 10.6 for one latched to the grain. Flat between 1.2 and 2.0, so the last digit is not measured. The unvoiced level glides on it too, MEASURED at 1.7-2.0 ms 10-90 % on the FS1R at three notes against 1.5-1.9 here (FSVR#103).
+ static const double DAMP_MS      = 1.0;     // the note-on damp: what is left of the previous note in a channel the allocator reuses decays with this time constant instead of being cut to zero. Estimated, not yet confirmed, and the one constant here with no measurement behind it. The FS1R does damp, setting the taken channel's EG stage word to 4, the release stage, and writing a one-hot channel mask to register 0xFC/FD, but nothing says how fast the chip fades. 1.0 ms is the order of the level register's own glide and it removes the step.
++static const double CUTOFF_OCTAVE = 12 * 169 * 128.0 / 32768; // XMOD: an octave in the filter's cutoff word, 169 to a semitone (filters/filter_host.cpp)
+ static const double CHAN_CLIP    = 1.1919;  // the channel accumulator saturates here, hard and memoryless, before the filter loop. Driven 4x and 8x past one carrier, the FS1R gives the same ceiling to five places.
+ // The VOP3-1 filter loop costs nothing. MEASURED on a real FS1R, the part filter on against off on one voice, LPF24 at resonance 0, reads 0.00 dB at part volumes 127 to 40, cutoffs 127 to 80, and on an all1 source at note 24; input gains 0, 6, 18 and 24 land on -12.06, -6.03, +6.03 and +12.05 dB.
+ static const double FLT_LOSS     = 1.0;     // the gain through the VOP3-1 filter loop, which loses nothing
+diff --git a/src/fsvr.h b/src/fsvr.h
+index 447d5ef..2cea191 100644
+--- a/src/fsvr.h
++++ b/src/fsvr.h
+@@ -11,6 +11,7 @@
+ #include <cstdint>
+ #include <memory>
+ #include <vector>
++#include "engine/modulation.h"
+ 
+ namespace fsvr {
+ 
+@@ -27,6 +28,14 @@ public:
+     void setSampleRate(double hostRate);
+     double sampleRate() const;
+     void process(float* outL, float* outR, int numSamples);
++    // XMOD: process in its two halves, for a caller that renders with what comes from outside. render makes frames at
++    // 48 kHz. At any other host rate, read goes on until it is out of them and returns how far it got; feed then gives
++    // it the next ones, FEED at most.
++    static constexpr int FEED = 256;
++    void render(float* outL, float* outR, int frames, const FsvrModulation* modulation);
++    int read(float* outL, float* outR, int numSamples);
++    void feed(const float* l, const float* r, int frames);
++    int effectType(int block) const;           // of the reverb (0), the variation (1) and the insertion (2), as the patch has it
+     void setGain(double g);
+     // The Options page's Quality / Speed, 0 Full (the default, the engine as measured) to 3 Fastest. Each step
+     // trades accuracy for CPU on purpose: quiet operators are gated sooner, the control maths runs less often and,
+diff --git a/src/kernel/isa/bank_kernel.cpp b/src/kernel/isa/bank_kernel.cpp
+index 34b99f5..b9bb264 100644
+--- a/src/kernel/isa/bank_kernel.cpp
++++ b/src/kernel/isa/bank_kernel.cpp
+@@ -49,7 +49,8 @@ void filter_bank(Lanes& L, const Shared& g, const double* in, const double* eg,
+         const vd glided = select(snap, cutoff, add(cs, mul(sub(cutoff, cs), glide)));
+         const vd c = select(gliding, glided, cutoff);
+         store(L.cutoff_s + s, select(gliding, glided, cs));
+-        const vd fc = pos(add(mul(c128, c), wrap_sum(mul(add(mul(load(L.lfo_depth + s), load(lfo + s)), wrap_sum(add(mul(load(L.eg_depth + s), load(eg + s)), eg_zero))), two))));
++        const vd word = add(mul(c128, c), wrap_sum(mul(add(mul(load(L.lfo_depth + s), load(lfo + s)), wrap_sum(add(mul(load(L.eg_depth + s), load(eg + s)), eg_zero))), two)));
++        const vd fc = pos(L.anyExt ? add(word, load(L.ext + s)) : word);
+ 
+         // The coefficients follow the cutoff word alone. Where any lane's moved the group's are made again: a lane
+         // whose word stood still gets the same bits back, since they are a function of the word and its slot's words.
+diff --git a/src/kernel/isa/group_kernel.cpp b/src/kernel/isa/group_kernel.cpp
+index 423a984..1c20185 100644
+--- a/src/kernel/isa/group_kernel.cpp
++++ b/src/kernel/isa/group_kernel.cpp
+@@ -277,8 +277,9 @@ void scatter(Group& G, int l, int n) {
+ 
+ // A control refresh on one lane, as render_chan runs it at the top of a sample: the state it reads goes into
+ // the channel first, and what it writes comes back out.
+-void refresh_lane(Group& G, int l) {
++void refresh_lane(Group& G, int l, int t) {
+     Chan& C = *G.chan[l];
++    refresh_ext(C, G.at + t);
+     // Every serial current: the refresh would find nothing to do (channel.cpp, refresh_op) and change nothing
+     bool current = C.ctlSerialC == G.ctlSerial;
+     for (int o = 0; o < Group::OPS && current; o++) current = C.ctlSerialV[o] == G.ctlSerial && C.ctlSerialU[o] == G.ctlSerial;
+@@ -308,8 +309,11 @@ void render_group(Group& G, int n) {
+ 
+     for (int t = 0; t < n; t++) {
+         // the control refresh, where a lane's count is up
+-        for (int l = 0; l < G.lanes; l++) if (G.ctlLeft[l]-- <= 0) { G.ctlLeft[l] = G.ctlDecimation - 1; refresh_lane(G, l); }
++        for (int l = 0; l < G.lanes; l++) if (G.ctlLeft[l]-- <= 0) { G.ctlLeft[l] = G.ctlDecimation - 1; refresh_lane(G, l, t); }
+ 
++        const int row = t;
++        vd turns = zero; bool turned = false;
++        for (int l = 0; l < G.lanes; l++) if (const float* by = G.chan[l]->ext.phase) { turns = setlane(turns, l, by[G.at + t]); turned = true; }
+         const vd partV = load(G.partV), partU = load(G.partU), fbIn = mul(load(G.fbBus), load(G.fbGain));
+         vd Cb = zero, H = zero, S = zero, fbNew = zero, mix = zero;
+         vm alive = mfalse(), carriersDone = mtrue();
+@@ -342,7 +346,7 @@ void render_group(Group& G, int n) {
+             // the sample: the forms as one formula, the formant's grains apart
+             vd y = zero;
+             if (any(computed)) {
+-                const vd pm = mul(in, fm_index);
++                const vd pm = turned ? add(mul(in, fm_index), turns) : mul(in, fm_index);
+                 const vd ph = add(mul(cvt_u2d(phase), set1(1.0 / 4294967296.0)), load(P.ph0));
+                 const vd x0 = add(ph, pm);
+                 if (P.anySine || P.anyWin) {
+@@ -370,6 +374,7 @@ void render_group(Group& G, int n) {
+                 y = select(computed, y, zero);
+             }
+             store(P.out, y);
++            if (G.tapped) for (int l = 0; l < G.lanes; l++) { G.tap[o][row][l] = (float)lane(y, l); G.tap[Group::OPS + o][row][l] = 0; }
+             Cb = y;
+             H = select(loadmask(P.toH), y, H);
+             S = select(loadmask(P.sClr), zero, S);
+@@ -417,6 +422,7 @@ void render_group(Group& G, int n) {
+                 store(P.nphase, np);
+                 const vd u1 = mul(mul(walkN, walkGain), sin_turns(np));
+                 mix = select(um, add(mix, mul(mul(u1, ugain), partU)), mix);
++                if (G.tapped) { const vd u = select(um, mul(u1, ugain), zero); for (int l = 0; l < G.lanes; l++) G.tap[Group::OPS + o][row][l] = (float)lane(u, l); }
+             } else {
+                 vd np = add(load(P.nphase), load(P.ninc));
+                 store(P.nphase, select(ge(np, one), sub(np, one), np));
+diff --git a/src/tonegen/channel.cpp b/src/tonegen/channel.cpp
+index c272c22..ce34f23 100644
+--- a/src/tonegen/channel.cpp
++++ b/src/tonegen/channel.cpp
+@@ -5,10 +5,18 @@
+ // Ours, and bit-identical: everything a refresh reads moves on the 192 Hz tick or between render calls, so
+ // Synth::ctlSerial counts those, a refresh that computed marks the serial it ran under, and one that finds
+ // its serial current skips the maths it would redo. At Full that is fifteen refreshes in sixteen.
++void refresh_ext(Chan& C, int t) {
++    if (!C.ext.pitch && !C.ext.formant) return;
++    C.extPitch = C.ext.pitch ? C.ext.pitch[t] * (1024.0 / 12.0) : 0.0;
++    C.extFormant = C.ext.formant ? C.ext.formant[t] * (1024.0 / 12.0) : 0.0;
++    C.ctlSerialC = 0;                          // serials start at 1: nothing is current
++    for (int o = 0; o < 8; o++) C.ctlSerialV[o] = C.ctlSerialU[o] = 0;
++}
++
+ void refresh_chan(Chan& C, const Voice& V, uint64_t serial) {
+     if (C.ctlSerialC == serial) return;
+     C.ctlSerialC = serial;
+-    C.f0 = op_hz(op_increment(C.regPitch + 0x1243 + C.regPM));    // channel fundamental incl. LFO pitch mod (pms 7)
++    C.f0 = op_hz(op_increment(C.regPitch + 0x1243 + C.regPM + C.extPitch));    // channel fundamental incl. LFO pitch mod (pms 7)
+     C.fbGain = V.fb ? cal::FEEDBACK * pow(2.0, V.fb - 7) : 0.0;    // feedback scale (cal.h)
+ }
+ 
+@@ -33,13 +41,14 @@ void refresh_op(Chan& C, const Voice& V, bool fs, int o, uint64_t serial) {
+         // word offset on the chip, and the formant branch already carries it inside frmtWord.
+         int det = v.form == 7 ? 0 : C.detW[o];
+         double w;
++        const double pitch = C.regPitch + C.extPitch, centre = v.form == 7 ? C.extFormant : 0.0;
+         // A frame's frequency word goes into the operator's own frequency register, it does not stand in for the whole register chain. A ratio operator still has the channel pitch added on top, which is what the format means for one: the word is an absolute formant centre, so a ratio operator handed one runs off the end of the register and plays the saturated word at every note. Formant and fixed operators do not add the channel pitch.
+         // Transpose is the formant operator's pitch, the grain rate, not this centre. Detune is the other half of the 0x230 word and stays on the centre the coarse and fine set. A frame replaces that centre and does not take the word.
+         // LFO freq mod still reaches a formant or fixed one, whether the operator plays a frame or not.
+         int fmw = (int)(C.regFM * cal::FMS_FRAC[v.fms]);
+-        if (fs && C.fseqOp[o]) w = C.fqWord[o] + pmw + det + (v.form != 7 && !v.fixed ? C.regPitch : fmw);
+-        else if (v.form == 7) w = C.freqWord[o] + C.fbW[o] + C.detW[o] + pmw + fmw;
+-        else if (!v.fixed) w = C.freqWord[o] + C.regPitch + pmw + det;
++        if (fs && C.fseqOp[o]) w = C.fqWord[o] + pmw + det + (v.form != 7 && !v.fixed ? pitch : fmw) + centre;
++        else if (v.form == 7) w = C.freqWord[o] + C.fbW[o] + C.detW[o] + pmw + fmw + centre;
++        else if (!v.fixed) w = C.freqWord[o] + pitch + pmw + det;
+         else w = C.freqWord[o] + C.fbW[o] + pmw + det + fmw;
+         // The word through the phase generator (cal.h): the increment the chip steps the phase by, and in hertz
+         // the frequency the grain forms run their carriers at.
+@@ -47,7 +56,7 @@ void refresh_op(Chan& C, const Voice& V, bool fs, int o, uint64_t serial) {
+         // The formant's window runs at the channel pitch through the operator's own pitch mod sense, not through the full LFO word. The transpose word rides that pitch.
+         // The width stays the same number of Hz, so the window length in periods follows the grain rate.
+         // The grain rate goes through the phase generator as every other rate does: on the FS1R a fixed formant and a fixed sine on the same word hold still against each other.
+-        double base = C.regPitch + 0x1243 + pmw - C.vcFreq[o][0];
++        double base = pitch + 0x1243 + pmw - C.vcFreq[o][0];
+         int trans = v.form == 7 ? C.frmtWord[o] - 0x1243 - C.detW[o] : 0;
+         s.fw = op_hz(op_increment(base + trans));
+         s.bw = clampi(C.bwReg[o] + C.vcBw[o][0], 0, 99);                 // register 0x218, the formant's
+@@ -65,11 +74,11 @@ void refresh_op(Chan& C, const Voice& V, bool fs, int o, uint64_t serial) {
+         double nf;
+         // LFO freq mod and the control sets' frequency offset reach a frame word too: the sense applies to every operator and the offset to every unvoiced word.
+         int ufmw = (int)(C.regFM * cal::FMS_FRAC[u.fms]);
+-        if (fs && C.fseqUOp[o]) nf = op_hz(op_increment(C.fquWord[o] + ufmw + C.vcFreq[o][1]));
+-        else if (u.mode == 2 && v.form == 7) nf = op_hz(op_increment(C.freqWord[o] + C.detW[o]));
++        if (fs && C.fseqUOp[o]) nf = op_hz(op_increment(C.fquWord[o] + ufmw + C.vcFreq[o][1] + C.extFormant));
++        else if (u.mode == 2 && v.form == 7) nf = op_hz(op_increment(C.freqWord[o] + C.detW[o] + C.extFormant));
+         // link-ff on a voiced partner that is not a formant operator reaches register 0x300 as link-fo, not as itself.
+         else if (u.mode) nf = C.f0;
+-        else nf = op_hz(op_increment(C.ufreqWord[o] + C.ufbW[o] + ufmw + C.vcFreq[o][1]));
++        else nf = op_hz(op_increment(C.ufreqWord[o] + C.ufbW[o] + ufmw + C.vcFreq[o][1] + C.extFormant));
+         s.ninc = nf * fm::exp2(u.transpose / 12.0) / SR;   // the carrier's step, in turns a sample
+         // The walk (cal.h): its width the bandwidth register over 64, 0 freezing it; the drive's one-pole by the
+         // skirt; the drift by the resonance, whatever the register.
+@@ -106,7 +115,7 @@ double render_chan(Chan& C, const Voice& V, bool fseq, double gateDb, int ctlDec
+         C.last = 0.0;
+         return 0.0;
+     }
+-    if (C.ctlLeft-- <= 0) { C.ctlLeft = ctlDecimation - 1; refresh_ctl(C, V, fseq, ctlSerial); }
++    if (C.ctlLeft-- <= 0) { C.ctlLeft = ctlDecimation - 1; refresh_ext(C, C.ext.t); refresh_ctl(C, V, fseq, ctlSerial); }
+     // Ours, the Fast steps (Device::setSpeed): with egDecimation n the amplitude EGs and the level slew advance n
+     // samples at a block's start and each gain ramps linearly to where they land, which takes the EG tick and the
+     // dB-to-gain conversion out of every sample but one in n. Full and Good, at 1, run them every sample.
+@@ -117,6 +126,8 @@ double render_chan(Chan& C, const Voice& V, bool fseq, double gateDb, int ctlDec
+     // The chip's own cut (cal.h) where it is above the speed's gate: an operator past it plays nothing at all.
+     const double vGate = std::max(gateDb, -cal::OP_CUT_DB), uGate = std::max(gateDb, -cal::NOISE_CUT_DB);
+     double Cb = 0, H = 0, S = 0, fbNew = 0, mix = 0;
++    const int at = C.ext.t++;
++    const double turns = C.ext.phase ? C.ext.phase[at] : 0.0;
+     for (int o = 0; o < 8; o++) {
+         OpState& s = C.op[o]; const OpV& v = V.v[o];
+         unsigned char t0 = alg[2 * o], t1 = alg[2 * o + 1]; int F = (t0 >> 3) & 7;
+@@ -143,10 +154,11 @@ double render_chan(Chan& C, const Voice& V, bool fseq, double gateDb, int ctlDec
+             // Every operator takes its frequency EG, fixed ones included.
+             // The EG moves the word, so the phase generator takes the moved word every sample of the ramp.
+             if (s.feg.stage < 2) { inc = op_increment(s.word + s.feg.tick() * (1024.0 / 12.0)); fop = op_hz(inc); }
+-            y = op_sample(s, v, s.fw, fop, inc, s.ratio, in * FM_INDEX, gain, C.phOff[o]);
++            y = op_sample(s, v, s.fw, fop, inc, s.ratio, C.ext.phase ? in * FM_INDEX + turns : in * FM_INDEX, gain, C.phOff[o]);
+         } else s.phase += op_inc32(s.inc);   // a silent operator's phase generator runs on (Synth::note_on)
+         // A read leaves the sum bus as it is; t1 bit 1 starts it over, after this operator's read and before its add. The bit is set wherever a second sum starts and never over an add no operator has read yet, and so algorithms 65 and 80 fan out to every reader as the Algorithm Sheet draws them.
+         s.out = y;
++        if (C.ext.voiced && C.ext.voiced[o]) C.ext.voiced[o][at] += (float)y;
+         Cb = y; if (t0 & 2) H = y; if (t1 & 2) S = 0; if (t1 & 4) S += y; if (t0 & 4) fbNew = y;
+         if (t1 & 1) mix += y * partV;
+         // unvoiced (noise formant) operator
+@@ -180,7 +192,9 @@ double render_chan(Chan& C, const Voice& V, bool fseq, double gateDb, int ctlDec
+             const double lo = a > -1.0 ? a : -1.0, hi = b < 1.0 ? b : 1.0;
+             s.walk = lo + (hi - lo) * (t + 1.0) * 0.5;
+             s.nphase += ninc; if (s.nphase >= 1) s.nphase -= 1;
+-            mix += s.walk * cal::WALK_GAIN * fsin(s.nphase) * ugain * partU;
++            const double u = s.walk * cal::WALK_GAIN * fsin(s.nphase) * ugain;
++            if (C.ext.unvoiced && C.ext.unvoiced[o]) C.ext.unvoiced[o][at] += (float)u;
++            mix += u * partU;
+         } else { s.nphase += s.ninc; if (s.nphase >= 1) s.nphase -= 1; }   // an unheard carrier runs on (keep_unvoiced)
+     }
+     C.fbBus = (fbNew + C.fbPrev) * 0.5; C.fbPrev = fbNew;
+diff --git a/src/tonegen/channel.h b/src/tonegen/channel.h
+index 8ebb144..ce048eb 100644
+--- a/src/tonegen/channel.h
++++ b/src/tonegen/channel.h
+@@ -9,6 +9,10 @@
+ const double DAMP_K = exp(-1.0 / (cal::DAMP_MS * 0.001 * SR));
+ 
+ struct Chan {
++    // XMOD (engine/modulation.h): what moves the channel, each an array by the frame of the render call, that frame,
++    // and what the last control refresh took, in pitch words.
++    struct Ext { const float *phase = nullptr, *pitch = nullptr, *formant = nullptr; float* const* voiced = nullptr; float* const* unvoiced = nullptr; int t = 0; } ext;
++    double extPitch = 0, extFormant = 0;
+     bool active = false; int part = 0, note = 0, vel = 0; bool held = false, sustained = false; uint32_t age = 0;
+     int chn = 0;               // the MIDI channel that keyed it: a part on a range of channels bends each note by its own
+ 
+@@ -62,6 +66,7 @@ struct Chan {
+ void refresh_chan(Chan& C, const Voice& V, uint64_t serial);                // the channel's fundamental and feedback gain
+ void refresh_op(Chan& C, const Voice& V, bool fseq, int o, uint64_t serial);   // operator o, voiced and unvoiced
+ void refresh_ctl(Chan& C, const Voice& V, bool fseq, uint64_t serial);        // both, every operator
++void refresh_ext(Chan& C, int t);   // XMOD: takes the pitch and the formants of frame t, and makes a refresh compute
+ // The channel's own word, before the filter and the pan. gateDb, ctlDecimation and egDecimation are Synth's cost
+ // knobs: at an egDecimation of n the amplitude EGs advance n samples at a time and the gains ramp across the block.
+ double render_chan(Chan& C, const Voice& V, bool fseq, double gateDb, int ctlDecimation, int egDecimation, uint64_t ctlSerial);
+diff --git a/src/tonegen/lanes.h b/src/tonegen/lanes.h
+index 947125f..e7ccf8f 100644
+--- a/src/tonegen/lanes.h
++++ b/src/tonegen/lanes.h
+@@ -21,6 +21,7 @@ struct Group {
+     const Voice* voice[WMAX] = {};
+     bool fseq[WMAX] = {};                      // fseq_on(part) this segment
+     double* out[WMAX] = {};                    // each lane's output row for the segment
++    int at = 0; bool tapped = false;           // XMOD: the segment's first frame in the render call, and whether to keep each operator's output
+     double gateDb = -100; int ctlDecimation = 16; uint64_t ctlSerial = 0; long long now = 0;
+     int flipAt[WMAX] = {};                     // the first frame a lane went silent or inactive before the end, else -1
+ 
+@@ -53,6 +54,8 @@ struct Group {
+         int fegOn, ufegOn;                     // the lanes whose frequency EGs are still moving, a bit each
+     } op[OPS];
+ 
++    float tap[2 * OPS][256][WMAX];             // XMOD: the voiced operators, then the unvoiced
++
+     // the channel
+     double fbBus[WMAX], fbPrev[WMAX], fbGain[WMAX], partV[WMAX], partU[WMAX], last[WMAX], damp[WMAX];
+     int32_t quiet[WMAX], ctlLeft[WMAX]; uint64_t silent[WMAX], active[WMAX];

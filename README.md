@@ -74,6 +74,12 @@ Your DAW project saves the whole edited patch.
 
 ![The ALL PARAMS page](docs/media/all_params.png)
 
+- **XMOD** lets the Zerosize synths that run at the same time modulate each other, up to audio rate, also from other tracks. Pick a source and a destination in any of them. eight-rs sends its parts, operators, envelopes, LFOs and formant sequence, and nearly every parameter of the FS1R that is an amount can be moved. A voice's and an operator's parameters move in all four parts at once. The routes are saved in your DAW project.
+
+  While a route moves eight-rs, it adds a little latency, a host buffer and 4 ms, and reports it to your DAW, so notes and modulation are both on time when the song plays. Played live, it answers that much later. Without such a route nothing changes. Routes in a loop, such as two synths that move each other, stay about a buffer late, and the page shows it. Logic Pro and GarageBand may need the plugin reloaded after the first route is added or the last one removed.
+
+![The XMOD page](docs/media/xmod.png)
+
 - **ANALYZER** shows the output as a spectrum, an oscilloscope, level meters and stereo correlation.
 
 ![The ANALYZER page](docs/media/analyzer.png)
@@ -96,7 +102,7 @@ Drag the bottom-right corner to resize the window, from 50% to 160%. Double-clic
 
 ## Building
 
-You need Rust 1.88 or newer, CMake 3.24 or newer, and a C++20 compiler. Clone with `--recursive` so the `vendor/FSVR` and `synp` submodules come along:
+You need Rust 1.95 or newer, CMake 3.24 or newer, a C++20 compiler and libclang. Apple's command line tools have libclang; on Windows install [LLVM](https://releases.llvm.org). Clone with `--recursive` so the `vendor/FSVR` and `synp` submodules come along:
 
 ```sh
 git clone --recursive https://github.com/zerosize-audio/eight-rs.git
@@ -113,10 +119,10 @@ cmake -S packaging/auv2 -B target/auv2 -DCMAKE_BUILD_TYPE=Release
 cmake --build target/auv2 --parallel
 ```
 
-On Linux, install the X11, Wayland and OpenGL development headers first:
+On Linux, install the X11, Wayland and OpenGL development headers and libclang first:
 
 ```sh
-sudo apt install libgl-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxkbcommon-x11-dev libwayland-dev
+sudo apt install libgl-dev libx11-xcb-dev libxcb1-dev libxcb-dri2-0-dev libxcb-icccm4-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxkbcommon-x11-dev libwayland-dev libclang-dev
 ```
 
 If you pass a build on to someone else, run `python3 scripts/third_party_licenses.py` and include the `target/licenses` folder it writes.

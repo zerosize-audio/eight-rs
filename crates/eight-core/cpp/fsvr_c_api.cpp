@@ -47,6 +47,22 @@ void fsvr_process(FsvrDevice* dev, float* out_l, float* out_r, int num_samples) 
     dev->dev.process(out_l, out_r, num_samples);
 }
 
+void fsvr_render(FsvrDevice* dev, float* out_l, float* out_r, int frames, const FsvrModulation* modulation) {
+    dev->dev.render(out_l, out_r, frames, modulation);
+}
+
+int fsvr_read(FsvrDevice* dev, float* out_l, float* out_r, int num_samples) {
+    return dev->dev.read(out_l, out_r, num_samples);
+}
+
+void fsvr_feed(FsvrDevice* dev, const float* l, const float* r, int frames) {
+    dev->dev.feed(l, r, frames);
+}
+
+int fsvr_effect_type(const FsvrDevice* dev, int block) {
+    return dev->dev.effectType(block);
+}
+
 void fsvr_set_gain(FsvrDevice* dev, double g) {
     dev->dev.setGain(g);
 }

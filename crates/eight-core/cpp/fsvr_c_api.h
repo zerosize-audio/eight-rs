@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "engine/modulation.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -18,6 +20,11 @@ void fsvr_destroy(FsvrDevice* dev);
 void fsvr_set_sample_rate(FsvrDevice* dev, double host_rate);
 double fsvr_sample_rate(const FsvrDevice* dev);
 void fsvr_process(FsvrDevice* dev, float* out_l, float* out_r, int num_samples);
+// fsvr_process in its two halves, for XMOD (src/fsvr.h)
+void fsvr_render(FsvrDevice* dev, float* out_l, float* out_r, int frames, const FsvrModulation* modulation);
+int fsvr_read(FsvrDevice* dev, float* out_l, float* out_r, int num_samples);
+void fsvr_feed(FsvrDevice* dev, const float* l, const float* r, int frames);
+int fsvr_effect_type(const FsvrDevice* dev, int block);
 void fsvr_set_gain(FsvrDevice* dev, double g);
 void fsvr_set_speed(FsvrDevice* dev, int speed);
 void fsvr_set_filter_poly32(FsvrDevice* dev, int on);

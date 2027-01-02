@@ -19,7 +19,7 @@ LICENSE_NAME = re.compile(r"^(licen[sc]e|copying|copyright|notice|unlicense|ofl|
 
 
 def run(*cmd):
-    return subprocess.check_output(cmd, cwd=ROOT, text=True).strip()
+    return subprocess.check_output(cmd, cwd=ROOT, encoding="utf-8").strip()
 
 
 def license_files(folder, recursive=False):

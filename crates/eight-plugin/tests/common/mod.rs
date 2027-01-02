@@ -36,7 +36,10 @@ impl Window {
             events,
             ..RawInput::default()
         };
-        self.ctx.run(input, |ctx| self.gui.show(ctx))
+        let mut output = self.ctx.run_ui(input, |ui| self.gui.show(ui));
+        // Nothing is drawn here, and egui wants the textures taken.
+        output.textures_delta.clear();
+        output
     }
 
     #[allow(dead_code, reason = "not every test clicks")]
@@ -65,8 +68,22 @@ impl Window {
             .unwrap_or_else(|| panic!("no {text} on the page"))
     }
 
+    /// Where a name of an open list stands, or `None` while the list is closed. The list is on top, so
+    /// its names are painted last, one after the other.
+    #[allow(dead_code, reason = "not every test opens a list")]
+    pub fn place_in_list(&mut self, names: &[&str], i: usize) -> Option<Pos2> {
+        let glyphs = glyphs(&self.frame(vec![]));
+        let letters = |names: &[&str]| names.concat().replace(' ', "");
+        let (all, before) = (letters(names), letters(&names[..i]).chars().count());
+        let n = all.chars().count();
+        let read = |row: &[(String, Rect)]| row.iter().map(|(c, _)| c.as_str()).collect::<String>();
+        let start = glyphs.windows(n).rposition(|row| read(row) == all)?;
+        Some(glyphs[start + before].1.center())
+    }
+
     fn places(&mut self, text: &str) -> impl Iterator<Item = Pos2> {
         let glyphs = glyphs(&self.frame(vec![]));
+        let text = text.replace(' ', ""); // spaces aren't painted
         let n = text.len();
         let found: Vec<_> = glyphs
             .windows(n)
@@ -80,6 +97,7 @@ impl Window {
         found.into_iter()
     }
 
+    #[allow(dead_code, reason = "not every test looks for a button")]
     /// What stands in the row after this name, and where it starts.
     pub fn button(&mut self, name: &str) -> (String, Pos2) {
         let glyphs = glyphs(&self.frame(vec![]));
@@ -97,13 +115,19 @@ impl Window {
     }
 }
 
-/// The page's letters with their places. The widgets paint most texts letter by letter.
+/// The page's letters with their places, whether a text is painted whole or letter by letter.
 fn glyphs(output: &FullOutput) -> Vec<(String, Rect)> {
     fn collect(shape: &Shape, out: &mut Vec<(String, Rect)>) {
         match shape {
             Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
-            Shape::Text(text) if !text.galley.text().trim().is_empty() => {
-                out.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+            Shape::Text(text) => {
+                for row in &text.galley.rows {
+                    let origin = text.pos + row.pos.to_vec2();
+                    for glyph in row.glyphs.iter().filter(|g| !g.chr.is_whitespace()) {
+                        let rect = glyph.logical_rect().translate(origin.to_vec2());
+                        out.push((glyph.chr.to_string(), rect));
+                    }
+                }
             }
             _ => {}
         }

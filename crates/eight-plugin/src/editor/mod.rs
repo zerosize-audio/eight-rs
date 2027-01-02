@@ -25,11 +25,12 @@ use eight_core::patch::EpromCatalog;
 use eight_core::{Fs1rState, PatchFile};
 use nih_plug::prelude::ParamSetter;
 use nih_plug_egui::egui::{
-    self, Align2, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, vec2,
+    self, Align2, CornerRadius, CursorIcon, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    UiBuilder, vec2,
 };
 use zerosize_ui::{
-    Button, Capsule, Header, Knob, KnobSize, KnobStyle, Readout, Skin, Spread, TabBar, Type, entry,
-    metrics, paint_tracked,
+    Button, Capsule, Header, Icon, Knob, KnobSize, KnobStyle, PopupList, Readout, Skin, Spread,
+    TabBar, Type, entry, metrics, paint_tracked,
 };
 
 use crate::bg3d::Bg3d;
@@ -41,7 +42,7 @@ use crate::scale;
 use crate::value_entry;
 use crate::workbench::{self, Workbench};
 
-pub const TAB_NAMES: [&str; 10] = [
+pub const TAB_NAMES: [&str; 11] = [
     "HOME",
     "PROGRAMS",
     "PARTS",
@@ -49,6 +50,7 @@ pub const TAB_NAMES: [&str; 10] = [
     "FORMANT",
     "FILTER",
     "FX",
+    "XMOD",
     "ALL PARAMS",
     "ANALYZER",
     "SETUP",
@@ -64,9 +66,10 @@ pub enum Page {
     Formant = 4,
     Filter = 5,
     Fx = 6,
-    AllParams = 7,
-    Analyzer = 8,
-    Setup = 9,
+    Xmod = 7,
+    AllParams = 8,
+    Analyzer = 9,
+    Setup = 10,
 }
 
 impl Page {
@@ -80,8 +83,9 @@ impl Page {
             4 => Self::Formant,
             5 => Self::Filter,
             6 => Self::Fx,
-            7 => Self::AllParams,
-            8 => Self::Analyzer,
+            7 => Self::Xmod,
+            8 => Self::AllParams,
+            9 => Self::Analyzer,
             _ => Self::Setup,
         }
     }
@@ -123,6 +127,9 @@ pub struct EditorUi {
     pub rename_buf: String,
     pub selected_prog: usize,
     pub settings: UserSettings,
+    /// A window scale the user settled on and the host has been asked for, kept for new instances
+    /// once the window has it (see [`scale::applied`]).
+    pub settled_scale: Option<f32>,
     pub status_msg: Option<String>,
     pub telemetry: Telemetry,
     pub rt_display: f32,
@@ -176,6 +183,7 @@ impl EditorUi {
             rename_buf,
             selected_prog: 0,
             settings,
+            settled_scale: None,
             status_msg: None,
             telemetry,
             rt_display: 18.0,
@@ -531,7 +539,7 @@ impl EditorUi {
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in eprom_paths {
-            match path.and_then(|path| os_files::resolve_eprom_path(&path)) {
+            match os_files::resolve_eprom_path(&path) {
                 Ok(resolved) => self.load_eprom(resolved),
                 Err(e) => {
                     self.status_msg = Some(e);
@@ -546,13 +554,6 @@ impl EditorUi {
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in syx_in_paths {
-            let path = match path {
-                Ok(path) => path,
-                Err(e) => {
-                    self.status_msg = Some(e);
-                    continue;
-                }
-            };
             match std::fs::read(&path) {
                 Ok(bytes) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -571,13 +572,6 @@ impl EditorUi {
             .map(|rx| rx.try_iter().collect())
             .unwrap_or_default();
         for path in syx_out_paths {
-            let path = match path {
-                Ok(path) => path,
-                Err(e) => {
-                    self.status_msg = Some(e);
-                    continue;
-                }
-            };
             let bytes = self.patch.to_sysex_stream();
             match std::fs::write(&path, &bytes) {
                 Ok(()) => {
@@ -593,7 +587,7 @@ impl EditorUi {
     /// Import the files dropped on the window, each by its extension.
     fn take_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        for path in dropped.into_iter().filter_map(|file| file.path) {
+        for path in dropped.iter().map(|file| file.path().to_path_buf()) {
             let tx = match path.extension().and_then(|ext| ext.to_str()) {
                 Some(ext) if ext.eq_ignore_ascii_case("syx") => &self.syx_in_tx,
                 Some(ext)
@@ -608,14 +602,22 @@ impl EditorUi {
                     continue;
                 }
             };
-            let _ = tx.send(Ok(path));
+            let _ = tx.send(path);
         }
     }
 
     /// Render one full `1280 × 960` logical frame inside `CentralPanel`.
-    pub fn show(&mut self, ctx: &egui::Context, setter: Option<&ParamSetter<'_>>) {
+    pub fn show(&mut self, root: &mut Ui, setter: Option<&ParamSetter<'_>>) {
+        let ctx = &root.ctx().clone();
         self.take_dropped_files(ctx);
         self.poll_background();
+        // The host has answered a request by now: `nih_plug_egui` asks it first in each pass.
+        if let Some(scale) = self.settled_scale.take()
+            && scale::applied(scale, self.params.editor_state.size())
+        {
+            self.settings.ui_scale = scale;
+            os_files::save_settings(&self.settings);
+        }
 
         if self.page == Page::Analyzer as usize {
             self.analyzer.update_from_ring(&self.shared.analyzer);
@@ -631,7 +633,7 @@ impl EditorUi {
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(crate::params::fs1r_skin().ground))
-            .show(ctx, |outer_ui| {
+            .show(root, |outer_ui| {
                 // Pin everything to the fixed 1280 × 960 design grid from (0, 0), matching
                 // `zerosize-audio/bluebox`, so host window transitions never skew layout.
                 let design =
@@ -659,13 +661,22 @@ impl EditorUi {
                 let prev_aud = audition;
 
                 at(ui, metrics::header_rect(screen), |ui| {
-                    Header::new("EIGHT-RS").status(&status_line).show(
+                    // XMOD's readouts need the room.
+                    let on_xmod = self.page == Page::Xmod as usize;
+                    let status = if on_xmod { "" } else { &status_line };
+                    Header::new("EIGHT-RS").status(status).show(
                         ui,
                         |ui| {
+                            if on_xmod {
+                                return self.params.xmod.readouts(ui);
+                            }
                             ui.add(Readout::new("PROG", &prog_code));
                             ui.add(Readout::new("VOICES", &voices_txt).accent(voices > 0));
                         },
                         |ui| {
+                            if on_xmod {
+                                return self.params.xmod.tools(ui);
+                            }
                             if ui.add(Button::new("PANIC")).clicked() {
                                 clicked_panic = true;
                             }
@@ -701,6 +712,7 @@ impl EditorUi {
                     Page::Formant => page_formant::show(self, ui, content),
                     Page::Filter => page_filter::show(self, ui, content),
                     Page::Fx => page_fx::show(self, ui, content, setter),
+                    Page::Xmod => self.show_xmod(ui, content),
                     Page::AllParams => page_all::show(self, ui, content),
                     Page::Analyzer => {
                         self.analyzer.show(ui, plate, &self.shared.analyzer);
@@ -715,10 +727,18 @@ impl EditorUi {
 
                 // ---- Bottom-Right Aspect-Locked Resize Grip ----
                 if let Some(settled) = scale::grip(ui, &self.params.editor_state) {
-                    self.settings.ui_scale = settled;
-                    os_files::save_settings(&self.settings);
+                    self.settled_scale = Some(settled);
                 }
             });
+    }
+
+    /// Modulation between this synth and all others on this computer.
+    fn show_xmod(&self, ui: &mut Ui, rect: Rect) {
+        if !self.params.xmod.show(ui, rect) {
+            at(ui, rect, |ui| {
+                zerosize_ui::body(ui, "XMOD starts when the host starts the synth.");
+            });
+        }
     }
 }
 
@@ -746,7 +766,7 @@ pub fn byte_knob(
     val: &mut u8,
     stored: u8,
     spec: &KnobSpec<'_>,
-    salt: impl std::hash::Hash,
+    salt: impl egui::AsIdSalt,
 ) -> bool {
     let mut v = i32::from(*val).clamp(spec.min, spec.max);
     let st = i32::from(stored).clamp(spec.min, spec.max);
@@ -770,142 +790,166 @@ pub fn byte_knob(
     }
 }
 
-/// Compact named/indexed stepper with wheel ±1, click arrows, `Alt-click` reset to `stored`,
-/// and double-click `zerosize_ui::entry` typed search/number entry via `value_entry::read_with_units`.
-pub fn enum_stepper(
+/// A choice from a list: a caption over a box with the chosen name. A click on the box opens all names
+/// in the kit's [`PopupList`], and a click on one of them chooses it.
+///
+/// The wheel steps through the names, a double-click takes a typed name or number, and Alt-click or a
+/// right-click goes back to `stored`. `id_salt` has to be unique in the editor.
+pub fn dropdown(
     ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl egui::AsIdSalt,
     caption: &str,
     val: &mut usize,
     stored: usize,
     names: &[&str],
     width: f32,
 ) -> bool {
+    let last = names.len().saturating_sub(1);
+    let (now, stored) = ((*val).min(last), stored.min(last));
+    let name = names.get(now).copied().unwrap_or_default();
+    let id = egui::Id::unique("dropdown").with(id_salt);
+
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
+    let field = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + 18.0), rect.max);
+    let resp = ui
+        .interact(field, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let alt = ui.input(|i| i.modifiers.alt);
+    let was_open = PopupList::is_open(ui.ctx(), id);
+    let mut open = was_open;
+    let mut next = now;
+
+    if resp.secondary_clicked() || resp.clicked() && alt {
+        next = stored;
+        open = false;
+    } else if resp.double_clicked() {
+        // The first of the two clicks opened the list; the typed name takes its place.
+        entry::open(ui.ctx(), id, name.to_owned());
+        open = false;
+    } else if resp.clicked() {
+        open = !open;
+    } else if resp.hovered() && !open {
+        // One notch is one name, and nothing around the box scrolls with it.
+        let wheel = wheel_delta(ui);
+        if wheel > 0.5 {
+            next = (now + 1).min(last);
+        } else if wheel < -0.5 {
+            next = now.saturating_sub(1);
+        }
+    }
+
+    paint_dropdown(ui, rect, field, &resp, open, caption, name, now != stored);
+
+    let numbered = |i: i32| {
+        let i = i.max(0) as usize;
+        format!("{:02} {}", i + 1, names.get(i).copied().unwrap_or_default())
+    };
+    if let Some(typed) = entry::show(ui, id, field, &|text| {
+        value_entry::read_with_units(text, 0, last as i32, &numbered)
+    }) {
+        next = typed.max(0) as usize;
+    }
+    if open {
+        let popup = PopupList::new(id, names)
+            .current(Some(now))
+            .style(Type::BUTTON.sized(12.0))
+            .show(ui, field);
+        next = popup.picked.unwrap_or(next);
+        open = !popup.close;
+    }
+    if open != was_open {
+        PopupList::set_open(ui.ctx(), id, open);
+    }
+
+    let changed = next != now;
+    if changed {
+        *val = next;
+    }
+    changed
+}
+
+/// How far the wheel turned this frame, in points (up is positive), kept from any parent that
+/// would scroll by it. As the kit's own controls read it: egui only offers the wheel smoothed over
+/// several frames, which would count one notch many times, so this reads the events themselves.
+fn wheel_delta(ui: &Ui) -> f32 {
+    let options = ui.ctx().options(|o| o.input_options);
+    ui.input_mut(|i| {
+        i.smooth_scroll_delta.y = 0.0;
+        let page = i.viewport_rect().height();
+        i.events
+            .iter()
+            .filter_map(|event| match event {
+                // Shift turns the wheel sideways, as it does in egui.
+                egui::Event::MouseWheel {
+                    unit,
+                    delta,
+                    phase: egui::TouchPhase::Move,
+                    modifiers,
+                    ..
+                } if !modifiers.matches_any(options.horizontal_scroll_modifier) => {
+                    Some(match unit {
+                        egui::MouseWheelUnit::Point => delta.y,
+                        egui::MouseWheelUnit::Line => delta.y * options.line_scroll_speed,
+                        egui::MouseWheelUnit::Page => delta.y * page,
+                    })
+                }
+                _ => None,
+            })
+            .sum()
+    })
+}
+
+/// The caption and the box of a [`dropdown`], drawn like the box beside **TYPE** on the HOME page.
+#[expect(clippy::too_many_arguments, reason = "one caller, one drawing")]
+fn paint_dropdown(
+    ui: &Ui,
+    rect: Rect,
+    field: Rect,
+    resp: &Response,
+    open: bool,
+    caption: &str,
+    name: &str,
+    modified: bool,
+) {
+    /// Puts the name over the names in the list.
+    const INSET: f32 = 10.0;
     let skin = Skin::current(ui.ctx());
-    let hi = names.len().saturating_sub(1) as i32;
-    let cur = (*val).min(hi as usize);
-    let mut changed = false;
-
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 46.0), Sense::click());
-    let p = ui.painter();
-
+    let painter = ui.painter();
     paint_tracked(
-        p,
+        painter,
         Pos2::new(rect.left(), rect.top() + 7.0),
         Align2::LEFT_CENTER,
         caption,
         Type::CAPTION,
         skin.ink_2(),
     );
-
-    let box_rect = Rect::from_min_max(
-        Pos2::new(rect.left(), rect.top() + 18.0),
-        Pos2::new(rect.right(), rect.bottom()),
-    );
-    let modified = cur != stored.min(hi as usize);
-    let border = if resp.hovered() {
+    let radius = CornerRadius::same(metrics::RADIUS_MD);
+    if open || resp.is_pointer_button_down_on() {
+        painter.rect_filled(field, radius, skin.press());
+    }
+    let border = if open || resp.hovered() {
         skin.ink
-    } else if modified {
-        skin.accent
     } else {
         skin.line_hi()
     };
-    p.rect_filled(box_rect, CornerRadius::same(3), skin.field());
-    p.rect_stroke(
-        box_rect,
-        CornerRadius::same(3),
+    painter.rect_stroke(
+        field,
+        radius,
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
-
-    let left_btn = Rect::from_min_max(
-        box_rect.left_top(),
-        Pos2::new(box_rect.left() + 24.0, box_rect.bottom()),
-    );
-    let right_btn = Rect::from_min_max(
-        Pos2::new(box_rect.right() - 24.0, box_rect.top()),
-        box_rect.right_bottom(),
-    );
+    let y = field.center().y;
     paint_tracked(
-        p,
-        left_btn.center(),
-        Align2::CENTER_CENTER,
-        "‹",
-        Type::READOUT,
-        skin.ink_2(),
-    );
-    paint_tracked(
-        p,
-        right_btn.center(),
-        Align2::CENTER_CENTER,
-        "›",
-        Type::READOUT,
-        skin.ink_2(),
-    );
-
-    let label_txt = format!("{:02} {}", cur + 1, names.get(cur).copied().unwrap_or(""));
-    paint_tracked(
-        p,
-        box_rect.center(),
-        Align2::CENTER_CENTER,
-        &label_txt,
-        Type::SUBLABEL,
+        painter,
+        Pos2::new(field.left() + INSET, y),
+        Align2::LEFT_CENTER,
+        name,
+        Type::BUTTON.sized(12.0),
         if modified { skin.accent } else { skin.ink },
     );
-
-    let key = ui.id().with(id_salt).with("enum-entry");
-    let alt = ui.input(|i| i.modifiers.alt);
-    if resp.clicked() && alt {
-        let target = stored.min(hi as usize);
-        if *val != target {
-            *val = target;
-            changed = true;
-        }
-    } else if resp.double_clicked() && !alt {
-        entry::open(ui.ctx(), key, label_txt.clone());
-    } else if resp.clicked()
-        && let Some(pos) = resp.interact_pointer_pos()
-    {
-        if left_btn.contains(pos) {
-            let next = if cur == 0 { hi as usize } else { cur - 1 };
-            *val = next;
-            changed = true;
-        } else if right_btn.contains(pos) {
-            let next = if cur >= hi as usize { 0 } else { cur + 1 };
-            *val = next;
-            changed = true;
-        }
-    }
-
-    if resp.hovered() {
-        let dy = ui.input(|i| i.raw_scroll_delta.y);
-        if dy.abs() > 0.5 {
-            let next = if dy > 0.0 {
-                (cur + 1).min(hi as usize)
-            } else {
-                cur.saturating_sub(1)
-            };
-            if next != *val {
-                *val = next;
-                changed = true;
-            }
-        }
-    }
-
-    let fmt = |v: i32| -> String {
-        let idx = v.clamp(0, hi) as usize;
-        format!("{:02} {}", idx + 1, names.get(idx).copied().unwrap_or(""))
-    };
-    if let Some(v) = entry::show(ui, key, box_rect, &|t| {
-        value_entry::read_with_units(t, 0, hi, &fmt)
-    }) {
-        let next = v.clamp(0, hi) as usize;
-        if next != *val {
-            *val = next;
-            changed = true;
-        }
-    }
-    changed
+    let arrow = if open { Icon::Up } else { Icon::Down };
+    let x = field.right() - INSET - Icon::SIZE / 2.0;
+    arrow.paint(painter, Pos2::new(x, y), skin.ink_2());
 }
 
 /// Snapshot helper used by `examples/screenshots.rs` to drive real OpenGL 3.2 Core renders of every tab.
@@ -941,8 +985,8 @@ pub mod snapshot {
             }
         }
 
-        pub fn show(&mut self, ctx: &egui::Context) {
-            self.editor.show(ctx, None);
+        pub fn show(&mut self, ui: &mut egui::Ui) {
+            self.editor.show(ui, None);
         }
     }
 }

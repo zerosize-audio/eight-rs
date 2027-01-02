@@ -8,6 +8,7 @@ pub mod dac;
 pub mod ffi;
 pub mod fs1r_params;
 pub mod igfx_map;
+pub mod modulation;
 pub mod patch;
 pub mod patch_file;
 pub mod sysex;
@@ -16,11 +17,15 @@ use std::ffi::{CStr, CString};
 use std::path::Path;
 use std::ptr::NonNull;
 
+pub use modulation::Modulation;
 pub use patch::Fs1rState;
 pub use patch_file::PatchFile;
 
 /// Native FS1R DAC sample rate (`48_000 Hz`).
 pub const ENGINE_SAMPLE_RATE: f64 = 48_000.0;
+
+/// The most frames that [`FsvrDevice::feed`] takes.
+pub const FEED_FRAMES: usize = 256;
 
 /// Safe owning handle to an `fsvr::Device` instance.
 pub struct FsvrDevice {
@@ -86,6 +91,61 @@ impl FsvrDevice {
                 n_i32,
             );
         }
+    }
+
+    /// Render at [`ENGINE_SAMPLE_RATE`] with what comes from other synths.
+    ///
+    /// # Panics
+    /// If a side isn't as long as the modulation.
+    pub fn render(&mut self, out: [&mut [f32]; 2], modulation: &mut Modulation) {
+        let [l, r] = out;
+        let frames = modulation.frames();
+        assert!(l.len() == frames && r.len() == frames);
+        if frames == 0 {
+            return;
+        }
+        let raw = modulation.raw();
+        // SAFETY: Both sides have `frames` frames, and `raw` points to buffers as long that
+        // `modulation` borrows.
+        unsafe {
+            ffi::fsvr_render(
+                self.raw.as_ptr(),
+                l.as_mut_ptr(),
+                r.as_mut_ptr(),
+                frames as i32,
+                raw,
+            );
+        }
+    }
+
+    /// Whether the host runs at the engine's rate, so that [`Self::render`] makes what it hears.
+    #[must_use]
+    pub fn is_native_rate(&self) -> bool {
+        self.sample_rate() == ENGINE_SAMPLE_RATE
+    }
+
+    /// At any other rate: bring what [`Self::feed`] gave to the host's rate. Returns how many
+    /// samples there are. If they are fewer than asked for, the engine needs more frames.
+    pub fn read(&mut self, out_l: &mut [f32], out_r: &mut [f32]) -> usize {
+        let n = out_l.len().min(out_r.len());
+        let n = i32::try_from(n).unwrap_or(i32::MAX);
+        // SAFETY: Both sides have at least `n` samples.
+        let done =
+            unsafe { ffi::fsvr_read(self.raw.as_ptr(), out_l.as_mut_ptr(), out_r.as_mut_ptr(), n) };
+        done.unsigned_abs() as usize
+    }
+
+    /// The next frames for [`Self::read`], [`FEED_FRAMES`] at most.
+    pub fn feed(&mut self, l: &[f32], r: &[f32]) {
+        let n = l.len().min(r.len()).min(FEED_FRAMES);
+        // SAFETY: Both sides have at least `n` frames.
+        unsafe { ffi::fsvr_feed(self.raw.as_ptr(), l.as_ptr(), r.as_ptr(), n as i32) };
+    }
+
+    /// The types of the reverb, the variation and the insertion effect.
+    #[must_use]
+    pub fn effect_types(&self) -> [u8; 3] {
+        [0, 1, 2].map(|block| unsafe { ffi::fsvr_effect_type(self.raw.as_ptr(), block) as u8 })
     }
 
     pub fn set_gain(&mut self, g: f64) {

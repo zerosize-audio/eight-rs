@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- The header and the tab bar stand on bands of a slightly different colour, and the frame around the page is gone.
+- Text is crisper, most visibly on 1x displays. The editor moved to egui 0.37 and the current Zerosize UI kit. Building from source now needs Rust 1.95.
+- File dialogs now come from the UI kit. On a Mac that is slow to show its file panel, the status line no longer says so or suggests dropping the file on the window.
+
+### Fixed
+
+- Dragging the resize grip lays out each frame for the window's new size, not the previous one.
+- A drag of the resize grip goes on when the pointer leaves the window, and a button released outside ends it.
+- A window scale the host refuses is no longer kept for new instances.
+- On Linux, opening a text field no longer crashes the plugin, and it takes the keyboard.
+- On Windows, a VST3 host that handles window messages while it takes a parameter change no longer crashes when the editor changes one.
+
+## [0.1.4] - 2026-12-30
+
+### Changed
+
+- The LFO waves, the spectral form, the effect types and the controller destination are chosen from a list that opens on a click. Before, `<` and `>` stepped through them one by one. The wheel, a double-click to type and Alt-click to reset work as before, and a right-click resets too.
+
 ## [0.1.3] - 2026-12-30
 
 ### Added

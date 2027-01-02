@@ -13,6 +13,8 @@ use std::sync::Arc;
 
 use eight_core::{Fs1rState, FsvrDevice};
 use eight_plugin::engine::{Engine, EngineCmd, Shared};
+use eight_plugin::xmod::Seat;
+use zerosize_xmod::{Address, Studio};
 
 thread_local!(static CALLS: Cell<usize> = const { Cell::new(0) });
 
@@ -53,5 +55,38 @@ fn edits_reach_the_engine_without_allocating() {
         let before = CALLS.get();
         engine.process_block(&mut l, &mut r);
         assert_eq!(CALLS.get(), before, "round {round}");
+    }
+}
+
+#[test]
+fn modulation_reaches_the_engine_without_allocating() {
+    for rate in [44_100.0, 48_000.0] {
+        let shared = Arc::new(Shared::new());
+        let (mut engine, seat) = (Engine::new(Arc::clone(&shared)), Seat::default());
+        engine.set_sample_rate(rate);
+        engine.join(&seat, Studio::loopback, 1024);
+        let panel = seat.panel().unwrap();
+        let port = |port: &str| Address {
+            instance: panel.id(),
+            port: port.to_owned(),
+        };
+        for (from, to) in [
+            ("op.1.v", "part.1.phase"),
+            ("lfo1", "part.1.cutoff"),
+            ("xmod.audio", "op.1.v.level"),
+            ("part.1", "fx.rev.return"),
+        ] {
+            panel.connect(port(from), port(to), 0.5).unwrap();
+        }
+        let (mut l, mut r) = ([0.0f32; 1024], [0.0f32; 1024]);
+        for round in 0..20 {
+            panel.tick();
+            let before = CALLS.get();
+            engine.send_midi_direct(&[if round % 2 == 0 { 0x90 } else { 0x80 }, 60, 100]);
+            engine.process_block(&mut l, &mut r);
+            assert_eq!(CALLS.get(), before, "round {round} at {rate}");
+        }
+        engine.all_notes_off();
+        assert_eq!(panel.status().len(), 4);
     }
 }

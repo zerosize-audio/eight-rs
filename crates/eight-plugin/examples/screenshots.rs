@@ -4,7 +4,7 @@
 //! Headless OpenGL 3.2 Core Retina screenshot renderer for **eight-rs**.
 //!
 //! Renders every live page (`home`, `programs`, `parts`, `ops`, `formant`, `filter`, `fx`,
-//! `all params`, `analyzer`, `setup`) with both the Sculta Yamaha FS1R 3D CAD wireframe (`bg3d.rs`) AND
+//! `xmod`, `all params`, `analyzer`, `setup`) with both the Sculta Yamaha FS1R 3D CAD wireframe (`bg3d.rs`) AND
 //! live FSVR audio driving `ANALYZER`, `OPS` waveform/meters, and `FX` EQ response!
 //!
 //! Usage:
@@ -218,7 +218,7 @@ mod cgl {
         pub fn paint_and_read(
             &mut self,
             prims: &[ClippedPrimitive],
-            delta: &egui::TexturesDelta,
+            delta: &mut egui::TexturesDelta,
             ppp: f32,
             ground: egui::Color32,
         ) -> Vec<u8> {
@@ -309,7 +309,7 @@ fn capture_page(
 ) {
     let mut final_rgba = None;
     for i in 0..3 {
-        let input = RawInput {
+        let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(
                 Pos2::ZERO,
                 vec2(EDITOR_SIZE.0 as f32, EDITOR_SIZE.1 as f32),
@@ -317,13 +317,21 @@ fn capture_page(
             time: Some(time_s + f64::from(i) * 0.016),
             ..RawInput::default()
         };
-        let out = ctx.run(input, |ctx| {
-            ctx.set_pixels_per_point(NATIVE_PPP);
-            snap.show(ctx);
-        });
+        input
+            .viewports
+            .entry(input.viewport_id)
+            .or_default()
+            .native_pixels_per_point = Some(NATIVE_PPP);
+        let mut out = ctx.run_ui(input, |ui| snap.show(ui));
         let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
         let ground = Skin::current(ctx).ground;
-        let rgba = gl.paint_and_read(&prims, &out.textures_delta, out.pixels_per_point, ground);
+        let rgba = gl.paint_and_read(
+            &prims,
+            &mut out.textures_delta,
+            out.pixels_per_point,
+            ground,
+        );
+        out.textures_delta.clear();
         if i == 2 {
             final_rgba = Some(rgba);
         }
@@ -375,6 +383,9 @@ fn main() {
         engine.process_block(&mut l, &mut r);
     }
 
+    // A studio of its own for the XMOD page.
+    engine.join(&params.xmod, zerosize_xmod::Studio::loopback, 512);
+
     let ctx = egui::Context::default();
     zerosize_ui::install(&ctx, fs1r_skin());
     let mut snap = SnapshotGui::new(Arc::clone(&shared), Arc::clone(&params));
@@ -399,9 +410,10 @@ fn main() {
         (Page::Formant, "05_formant.png"),
         (Page::Filter, "06_filter.png"),
         (Page::Fx, "07_fx.png"),
-        (Page::AllParams, "08_all_params.png"),
-        (Page::Analyzer, "09_analyzer.png"),
-        (Page::Setup, "10_setup.png"),
+        (Page::Xmod, "08_xmod.png"),
+        (Page::AllParams, "09_all_params.png"),
+        (Page::Analyzer, "10_analyzer.png"),
+        (Page::Setup, "11_setup.png"),
     ];
 
     if igfx_only {
@@ -442,7 +454,7 @@ fn main() {
     }
 
     println!(
-        "All 10 Retina OpenGL screenshots captured in {}",
+        "All 11 Retina OpenGL screenshots captured in {}",
         out_dir.display()
     );
 }
