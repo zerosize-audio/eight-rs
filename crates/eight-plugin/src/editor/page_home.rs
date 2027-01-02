@@ -4,11 +4,11 @@
 //! Mandatory `HOME` page: Patch hero, scoped randomizer + undo, interactive FS1R signal flow,
 //! and 8 DAW-automatable Master Performance Encoders (`E1–E8`).
 
+use egui::{Pos2, Rect, Ui, vec2};
 use eight_core::Fs1rState;
 use eight_core::igfx_map::IGFX_SCOPES;
 use eight_core::sysex::{CATEGORIES, FILTER_TYPES, REVERB_TYPES};
-use nih_plug::prelude::ParamSetter;
-use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
+use nice_plug::prelude::ParamSetter;
 use zerosize_ui::{
     KnobSize, Label, Node, NodeLayout, NodeState, Step, patch_stepper, rule, signal_chain,
 };
@@ -228,7 +228,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect, setter: Option<&Param
     );
 
     // ---- Bottom Row: 8 Large DAW-Automatable Master Performance Encoders (E1..E8) ----
-    let enc_defs: [(&str, &str, &nih_plug::prelude::IntParam); 8] = [
+    let enc_defs: [(&str, &str, &nice_plug::prelude::IntParam); 8] = [
         ("E1", "KNOB 1", &ed.params.knob1),
         ("E2", "KNOB 2", &ed.params.knob2),
         ("E3", "KNOB 3", &ed.params.knob3),

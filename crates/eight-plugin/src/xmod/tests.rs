@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Zerosize Audio
 // SPDX-License-Identifier: GPL-3.0-only
 
+use egui;
 use eight_core::Fs1rState;
 use eight_core::fs1r_params::{Param, Target};
-use nih_plug_egui::egui;
 use zerosize_ui::metrics;
 use zerosize_xmod::conformance::{Conformance, id_list};
 use zerosize_xmod::{Address, RouteState};

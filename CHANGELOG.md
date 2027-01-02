@@ -6,10 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.5] - 2027-01-02
+
+### Added
+
+- **XMOD**, a page that lets the Zerosize synths on one computer modulate each other, across tracks. Operators, envelopes, LFOs and whole parts are sources; nearly every voice and part parameter is a destination. The routes are saved with the project.
+- Four macro parameters for the host to automate, which every synth on the XMOD page can follow.
+
 ### Changed
+
 
 - The header and the tab bar stand on bands of a slightly different colour, and the frame around the page is gone.
 - Text is crisper, most visibly on 1x displays. The editor moved to egui 0.37 and the current Zerosize UI kit. Building from source now needs Rust 1.95.
+- The plugin framework is nice-plug, the successor of nih-plug, and the window comes from baseview as the UI kit has it, which avoids a crash on macOS before 14. Projects, automation and saved window sizes carry over.
 - File dialogs now come from the UI kit. On a Mac that is slow to show its file panel, the status line no longer says so or suggests dropping the file on the window.
 
 ### Fixed

@@ -7,8 +7,8 @@
 
 use std::sync::atomic::Ordering;
 
+use egui::{Pos2, Rect, Ui, vec2};
 use eight_core::FsvrDevice;
-use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
 use zerosize_ui::{Button, Capsule, Field, Label, Readout, Switch, body, note, rule};
 
 use super::{EditorUi, at};
@@ -209,9 +209,7 @@ pub fn show(ed: &mut EditorUi, ui: &mut Ui, content: Rect) {
             if sc_idx != prev_sc {
                 let s = SCALE_VALS[sc_idx];
                 ed.settled_scale = Some(s);
-                ed.params
-                    .editor_state
-                    .set_requested_size(scale::size_for(s));
+                ed.params.editor_state.request(scale::size_for(s));
             }
 
             ui.add_space(10.0);

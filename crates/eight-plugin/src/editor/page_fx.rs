@@ -6,10 +6,10 @@
 
 use std::sync::atomic::Ordering;
 
+use egui::{Pos2, Rect, Ui, vec2};
 use eight_core::FsvrDevice;
 use eight_core::sysex::{INSERTION_TYPES, REVERB_TYPES, VARIATION_TYPES};
-use nih_plug::prelude::ParamSetter;
-use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
+use nice_plug::prelude::ParamSetter;
 use zerosize_ui::{Capsule, DotGraph, KnobSize, Label, Switch, rule};
 
 use eight_core::fs1r_params::Param;

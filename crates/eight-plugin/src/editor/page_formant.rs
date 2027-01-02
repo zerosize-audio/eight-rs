@@ -4,9 +4,9 @@
 //! `FORMANT` tab: 8 Unvoiced Formant Operators (UNV 1..8) + Live 8-Track Formant Sequence
 //! (Fseq) spectrum & playback head visualizer and full Fseq parameter controls.
 
+use egui::{Align2, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use eight_core::Fs1rState;
 use eight_core::sysex::UNV_MODES;
-use nih_plug_egui::egui::{Align2, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use zerosize_ui::{Capsule, KnobSize, Label, Segment, Skin, Switch, Type, paint_tracked, rule};
 
 use super::{EditorUi, KnobSpec, at, byte_knob};
@@ -322,10 +322,7 @@ fn draw_fseq_visualizer(ed: &EditorUi, ui: &mut Ui, rect: Rect, part: usize) {
             } else {
                 skin.ink_2()
             };
-            p.add(nih_plug_egui::egui::Shape::line(
-                pts,
-                Stroke::new(1.2_f32, col),
-            ));
+            p.add(egui::Shape::line(pts, Stroke::new(1.2_f32, col)));
         }
         let pos_t = (ed.telemetry.fseq_pos.max(0) as f32 / (n - 1) as f32).clamp(0.0, 1.0);
         let px = plot.left() + pos_t * plot.width();

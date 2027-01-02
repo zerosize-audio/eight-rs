@@ -4,8 +4,8 @@
 //! `PARTS` tab: 4-Part Performance multitimbral mixer (enable, voice mode,
 //! polyphony reserve, volume, pan, tune, note limits, portamento, sends) + 8 Controller Sets.
 
+use egui::{Pos2, Rect, Ui, vec2};
 use eight_core::sysex::CTRL_DESTS;
-use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
 use zerosize_ui::{Capsule, KnobSize, Label, Segment, Switch, rule};
 
 use super::{EditorUi, KnobSpec, at, byte_knob, dropdown};

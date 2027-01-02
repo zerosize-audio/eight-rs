@@ -4,6 +4,7 @@
 //! Unified `zerosize-ui` editor for **eight-rs** (Yamaha FS1R on FSVR core).
 
 pub mod analyzer;
+mod keys;
 pub mod page_all;
 pub mod page_filter;
 pub mod page_formant;
@@ -13,6 +14,7 @@ pub mod page_ops;
 pub mod page_parts;
 pub mod page_programs;
 pub mod page_setup;
+pub mod window;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -20,14 +22,14 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use eight_core::fs1r_params::{Param, Target};
-use eight_core::patch::EpromCatalog;
-use eight_core::{Fs1rState, PatchFile};
-use nih_plug::prelude::ParamSetter;
-use nih_plug_egui::egui::{
+use egui::{
     self, Align2, CornerRadius, CursorIcon, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
     UiBuilder, vec2,
 };
+use eight_core::fs1r_params::{Param, Target};
+use eight_core::patch::EpromCatalog;
+use eight_core::{Fs1rState, PatchFile};
+use nice_plug::prelude::ParamSetter;
 use zerosize_ui::{
     Button, Capsule, Header, Icon, Knob, KnobSize, KnobStyle, PopupList, Readout, Skin, Spread,
     TabBar, Type, entry, metrics, paint_tracked,
@@ -611,10 +613,11 @@ impl EditorUi {
         let ctx = &root.ctx().clone();
         self.take_dropped_files(ctx);
         self.poll_background();
-        // The host has answered a request by now: `nih_plug_egui` asks it first in each pass.
-        if let Some(scale) = self.settled_scale.take()
+        // The host may take a few frames to answer a request, or refuse it.
+        if let Some(scale) = self.settled_scale
             && scale::applied(scale, self.params.editor_state.size())
         {
+            self.settled_scale = None;
             self.settings.ui_scale = scale;
             os_files::save_settings(&self.settings);
         }
@@ -956,7 +959,7 @@ fn paint_dropdown(
 pub mod snapshot {
     use std::sync::Arc;
 
-    use nih_plug_egui::egui;
+    use egui;
 
     use super::{EditorUi, Page};
     use crate::engine::Shared;
@@ -995,7 +998,7 @@ pub mod snapshot {
 /// the parameter.
 pub fn daw_knob(
     ui: &mut Ui,
-    param: &nih_plug::prelude::IntParam,
+    param: &nice_plug::prelude::IntParam,
     setter: Option<&ParamSetter<'_>>,
     slot: &str,
     label: &str,

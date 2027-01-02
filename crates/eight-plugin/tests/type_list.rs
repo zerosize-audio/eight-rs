@@ -8,10 +8,10 @@ mod common;
 use std::sync::Arc;
 
 use common::Window;
+use egui::{Pos2, vec2};
 use eight_plugin::editor::Page;
 use eight_plugin::engine::Shared;
 use eight_plugin::igfx::IgfxCategory;
-use nih_plug_egui::egui::{Pos2, vec2};
 
 /// The box beside TYPE.
 fn open_list(window: &mut Window) -> Pos2 {

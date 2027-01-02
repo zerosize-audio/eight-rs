@@ -14,7 +14,7 @@
 //!      enum labels like `"10 REVERSE"` (matches `"10"`, `"reverse"`, `"rev"`, `"10 reverse"`).
 //!   3. `parse_midi_note_range()` for MIDI note names (`C4`, `F#3`, `Bb2`, `C-1`, `TRACK`/`OFF`).
 
-use nih_plug_egui::egui;
+use egui;
 
 fn norm_label(s: &str) -> String {
     s.split_whitespace()

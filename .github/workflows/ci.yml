@@ -69,7 +69,7 @@ jobs:
 
       - name: Linux packages
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS libegl1 libgl1-mesa-dri xvfb
 
       - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
       - if: runner.os == 'macOS'
@@ -86,6 +86,14 @@ jobs:
       - name: Test (x86_64)
         if: runner.os == 'macOS'
         run: cargo test --workspace --release --locked --no-fail-fast --target x86_64-apple-darwin
+
+      # Xvfb is a display without a screen, and Mesa draws on it without a graphics card.
+      - name: Check the editor's window
+        if: runner.os != 'Windows'
+        timeout-minutes: 10
+        run: |
+          check="cargo run --release --locked -p eight-plugin --example window -- check"
+          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a -s '-screen 0 1280x1024x24' $check; else $check; fi
 
       - name: Bundle
         run: cargo xtask ${{ matrix.bundle }} eight-plugin --release --locked

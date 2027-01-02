@@ -4,8 +4,8 @@
 //! `FILTER` tab: Voice Filter (live magnitude `DotGraph`, 6 types, Filter EG) + Dual LFOs
 //! (`LFO 1` & `LFO 2`) + Pitch EG.
 
+use egui::{Pos2, Rect, Ui, vec2};
 use eight_core::sysex::{FILTER_TYPES, LFO_WAVES, LFO2_PHASES, PEG_RANGES};
-use nih_plug_egui::egui::{Pos2, Rect, Ui, vec2};
 use zerosize_ui::{Capsule, DotGraph, Envelope, KnobSize, Label, Segment, Switch, rule};
 
 use super::{EditorUi, KnobSpec, at, byte_knob, dropdown};

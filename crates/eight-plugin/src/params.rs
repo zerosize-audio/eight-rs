@@ -7,14 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use eight_core::Fs1rState;
-use nih_plug::params::persist::PersistentField;
-use nih_plug::prelude::*;
-use nih_plug_egui::EguiState;
+use nice_plug::params::persist::PersistentField;
+use nice_plug::prelude::*;
 use zerosize_ui::Skin;
 
 use crate::engine::EngineDump;
 use crate::os_files;
-use crate::scale;
+use crate::scale::{self, EditorSize};
 use crate::xmod::Seat;
 
 /// Authentic Yamaha FS1R front-panel metallic slate-blue palette sampled from the real FS1R hardware:
@@ -31,7 +30,7 @@ pub const EDITOR_SIZE: (u32, u32) = scale::DESIGN_SIZE;
 #[derive(Params)]
 pub struct EightParams {
     #[persist = "editor-state"]
-    pub editor_state: Arc<EguiState>,
+    pub editor_state: Arc<EditorSize>,
 
     /// Full FS1R `SysEx` bulk-dump hex string persisted inside DAW projects.
     #[persist = "patch-sysex"]
@@ -95,7 +94,7 @@ impl Default for EightParams {
         let initial_size = scale::size_for(settings.ui_scale);
         let init_hex = hex_encode(&Fs1rState::init_template(0).to_sysex_stream());
         Self {
-            editor_state: EguiState::from_size(initial_size.0, initial_size.1),
+            editor_state: EditorSize::new(initial_size.0, initial_size.1),
             persisted_sysex: PatchField::new(init_hex),
             xmod: Seat::default(),
             knob1: IntParam::new("Knob 1", 64, IntRange::Linear { min: 0, max: 127 }),
