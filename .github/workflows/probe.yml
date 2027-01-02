@@ -1,0 +1,22 @@
+name: Probe
+on:
+  push:
+    branches: ['dev/**']
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - run: rustup toolchain install 1.101.0 --profile minimal && rustup default 1.101.0
+      - run: CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=1 cargo build --release --locked -p eight-plugin --example window
+      - run: |
+          for n in 1 2 3 4 5; do
+            echo "=== $n"; uptime
+            target/release/examples/window check & pid=$!
+            if [ $n -ge 4 ]; then sample $pid 6 -file s$n.txt > /dev/null 2>&1 || true; fi
+            wait $pid || echo "failed $?"
+          done
+          sed -n '/Call graph/,/Total number/p' s5.txt | cut -c1-170 | head -260

@@ -418,6 +418,12 @@ fn main() -> Outcome {
         gui.show.expect("show")(p.0);
     }
 
+    let slow = |what: &str, at: f64, since: Instant| {
+        let ms = since.elapsed().as_millis();
+        if ms > 40 {
+            eprintln!("{at:.2} {what} {ms} ms");
+        }
+    };
     // The audio on this thread too, in real time.
     let start = Instant::now();
     let mut moves = MOVES.iter().filter(|_| is_check).peekable();
@@ -437,14 +443,20 @@ fn main() -> Outcome {
         }
         let at = f64::from(block) * 512.0 / 48_000.0;
         if at > now {
+            let t = Instant::now();
             window.run(Duration::from_secs_f64(at - now));
+            slow("run", now, t);
             continue;
         }
         // What a slow frame made late is left out, so that the system gets its time.
         block = (now * 48_000.0 / 512.0) as u32 + 1;
         let note = block.is_multiple_of(50).then_some(48);
+        let t = Instant::now();
         p.process(512, note);
+        slow("process", now, t);
+        let t = Instant::now();
         p.idle();
+        slow("idle", now, t);
         let size = clap::RESIZE.swap(0, Ordering::AcqRel);
         if size != 0 {
             let (w, h) = ((size >> 32) as u32, size as u32);
